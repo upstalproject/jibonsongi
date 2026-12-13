@@ -43,3 +43,10 @@ services:
       # value as secret_token in the setWebhook call.
       - key: WEBHOOK_SECRET
         sync: false
+      # Telegram group marketing channel. Invite link is public; the
+      # chat ID can stay empty until the bot detects it in the group
+      # (admin panel shows it), then paste it here.
+      - key: GROUP_INVITE_URL
+        value: "https://t.me/+25Z3ZHDghc03YWRl"
+      - key: GROUP_CHAT_ID
+        sync: false

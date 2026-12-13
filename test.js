@@ -77,6 +77,8 @@ async function starsPaymentTests() {
       tgCalls.push({ method, body });
       let result = true;
       if (method === 'createInvoiceLink') result = 'https://t.me/$mockinvoice123';
+      if (method === 'sendMessage') result = { message_id: 9000 + tgCalls.length };
+      if (method === 'getChatMember') result = { status: Number(body.user_id) === 555 ? 'administrator' : 'member' };
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ ok: true, result }));
     });
@@ -88,6 +90,8 @@ async function starsPaymentTests() {
     env: { ...process.env, PORT: '3457', DB_PATH: payDb, ADMIN_PASSWORD: 'test-admin-pass',
       AUTOMATION_ENABLED: '0', BOT_TOKEN: 'test-bot-token', STARS_ENABLED: '1',
       TELEGRAM_API_BASE: 'http://localhost:3458', WEBHOOK_SECRET: 'test-webhook-secret',
+      APP_URL: 'https://jibonsongi.example.com', GROUP_CHAT_ID: '-100999888',
+      GROUP_INVITE_URL: 'https://t.me/+25Z3ZHDghc03YWRl', GROUP_REPLY_MIN_INTERVAL_MS: '60',
       TURSO_DATABASE_URL: '', TURSO_AUTH_TOKEN: '', NODE_ENV: 'test' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -433,6 +437,108 @@ async function starsPaymentTests() {
     check('admin override re-approve ok', r.status === 200 && r.data.decision === 'manual_approved');
     r = await pcall('GET', '/api/me', null, clean.token);
     check('badge back after override approve', r.data.is_verified === true);
+
+
+    // ---------- Telegram group automation + marketing ----------
+    console.log('Telegram group test (mock Telegram API)');
+    const GROUP_ID = -100999888;
+    const groupMsg = (over = {}) => ({ message: { message_id: over.message_id || 1,
+      from: over.from || { id: 444, first_name: 'রহিম' },
+      chat: { id: GROUP_ID, type: 'supergroup', title: 'জীবনসঙ্গী গ্রুপ' }, ...over.fields } });
+    const sentToGroup = () => tgCalls.filter((c) => c.method === 'sendMessage' && Number(c.body.chat_id) === GROUP_ID);
+    const deletedIds = () => tgCalls.filter((c) => c.method === 'deleteMessage').map((c) => c.body.message_id);
+
+    // Public config + referral share carry the group invite
+    r = await pcall('GET', '/api/config');
+    check('config exposes group invite url', r.data.group_invite_url === 'https://t.me/+25Z3ZHDghc03YWRl');
+    r = await pcall('GET', '/api/referral', null, clean.token);
+    check('referral share text includes group invite', r.data.share_text.includes('https://t.me/+25Z3ZHDghc03YWRl')
+      && r.data.group_invite_url === 'https://t.me/+25Z3ZHDghc03YWRl');
+
+    // Welcome new member with app button + invite line
+    await hook(groupMsg({ fields: { new_chat_members: [{ id: 444, first_name: 'রহিম', is_bot: false }] } }));
+    let welcome = sentToGroup().pop();
+    check('welcome message sent to group', !!welcome && welcome.body.text.includes('স্বাগতম রহিম')
+      && welcome.body.text.includes('invite'), JSON.stringify(welcome && welcome.body));
+    const welcomeButtons = welcome.body.reply_markup.inline_keyboard[0];
+    check('welcome has app web_app button and invite button',
+      welcomeButtons.some((b) => b.web_app && b.web_app.url === 'https://jibonsongi.example.com')
+      && welcomeButtons.some((b) => b.url === 'https://t.me/+25Z3ZHDghc03YWRl'));
+
+    // Commands answered, rate limited per group
+    await sleep(90);
+    await hook(groupMsg({ message_id: 2, fields: { text: '/rules' } }));
+    check('/rules answered in Bangla', sentToGroup().pop().body.text.includes('গ্রুপের নিয়ম'));
+    const beforeRate = sentToGroup().length;
+    await hook(groupMsg({ message_id: 3, fields: { text: '/app' } }));
+    check('second command inside interval rate limited', sentToGroup().length === beforeRate);
+    await sleep(90);
+    await hook(groupMsg({ message_id: 4, fields: { text: '/premium@JibonSongiBot' } }));
+    check('/premium answered after interval', sentToGroup().pop().body.text.includes('75 Stars'));
+
+    // Spam link deleted + warning once
+    await sleep(90);
+    await hook(groupMsg({ message_id: 10, fields: { text: 'এখানে ক্লিক করুন https://spam.example.com/win' } }));
+    check('external link spam deleted', deletedIds().includes(10));
+    check('spam warning sent', sentToGroup().pop().body.text.includes('মুছে দেওয়া হয়েছে'));
+    // Repeat offense: bkash number deleted + muted
+    await hook(groupMsg({ message_id: 11, fields: { text: 'বিকাশে টাকা পাঠান 01712345678' } }));
+    check('bkash number spam deleted', deletedIds().includes(11));
+    const mute = tgCalls.find((c) => c.method === 'restrictChatMember');
+    check('repeat offender muted 1 hour', !!mute && Number(mute.body.chat_id) === GROUP_ID
+      && mute.body.user_id === 444 && mute.body.permissions.can_send_messages === false
+      && mute.body.until_date > Math.floor(Date.now() / 1000) + 3000);
+    // Admin message never deleted
+    await hook(groupMsg({ message_id: 12, from: { id: 555, first_name: 'Admin' },
+      fields: { text: 'ঘোষণা https://example.com/notice' } }));
+    check('admin message not deleted', !deletedIds().includes(12));
+    // Repeated identical message: third one deleted
+    for (let i = 0; i < 3; i++) {
+      await hook(groupMsg({ message_id: 20 + i, from: { id: 556, first_name: 'করিম' },
+        fields: { text: 'আসসালামু আলাইকুম সবাই কেমন আছেন' } }));
+    }
+    check('third identical message deleted', deletedIds().includes(22) && !deletedIds().includes(20));
+    // Own invite link is allowed
+    await hook(groupMsg({ message_id: 30, from: { id: 557, first_name: 'সালমা' },
+      fields: { text: 'বন্ধুদের invite করুন https://t.me/+25Z3ZHDghc03YWRl' } }));
+    check('own group invite link allowed', !deletedIds().includes(30));
+
+    // Highlight opt-in: default off, toggle on for clean profile only
+    r = await pcall('GET', '/api/me', null, border.token);
+    check('group highlight opt-in default off', r.data.profile.group_highlight_opt_in === false);
+    r = await pcall('POST', '/api/profile/group-highlight', { opt_in: true }, clean.token);
+    check('group highlight opt-in toggle on', r.data.ok === true && r.data.group_highlight_opt_in === true);
+    r = await pcall('GET', '/api/me', null, clean.token);
+    check('opt-in saved on profile', r.data.profile.group_highlight_opt_in === true
+      && r.data.group_invite_url === 'https://t.me/+25Z3ZHDghc03YWRl');
+
+    // Daily marketing force run: anonymized highlight + engagement question
+    const postsBefore = sentToGroup().length;
+    r = await pcall('POST', '/api/admin/automation/run', { job: 'group_marketing' }, null, adminH);
+    check('group marketing job sends posts', r.data.ok === true && r.data.result.sent.length === 2,
+      JSON.stringify(r.data));
+    const marketing = sentToGroup().slice(postsBefore);
+    const highlight = marketing.find((c) => c.body.text.includes('profile highlight'));
+    check('highlight anonymized: age district profession, no name/photo/contact',
+      !!highlight && highlight.body.text.includes('ঢাকা') && highlight.body.text.includes('শিক্ষক')
+      && !highlight.body.text.includes('পরিষ্কার পাত্র') && !highlight.body.text.includes('data:image')
+      && !/01[3-9]\d{8}/.test(highlight.body.text), highlight && highlight.body.text);
+    check('highlight only for opted-in user', r.data.result.sent[0].highlighted_user_id === clean.id);
+    const question = marketing.find((c) => c.body.text.includes('আজকের আলোচনা'));
+    check('evening engagement question posted with buttons', !!question
+      && question.body.reply_markup.inline_keyboard[0].some((b) => b.url === 'https://t.me/+25Z3ZHDghc03YWRl'));
+
+    // Admin panel group status + daily report group activity
+    r = await pcall('GET', '/api/admin/automation', null, null, adminH);
+    check('admin group status: chat id, welcomes, spam, posts log',
+      !!r.data.group && r.data.group.active_chat_id === String(GROUP_ID)
+      && r.data.group.welcome_total >= 1 && r.data.group.spam_deleted_total >= 3
+      && r.data.group.posts.length >= 2 && !!r.data.jobs.group_marketing,
+      JSON.stringify(r.data.group && { ...r.data.group, posts: undefined }));
+    r = await pcall('POST', '/api/admin/automation/run', { job: 'daily_report' }, null, adminH);
+    check('daily report includes group activity', r.data.result.stats.group_welcomes_today >= 1
+      && r.data.result.stats.group_posts_today >= 2 && r.data.result.stats.group_spam_deleted_today >= 3,
+      JSON.stringify(r.data.result.stats));
 
     pdb.close();
   } finally {

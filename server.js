@@ -12,6 +12,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { createDb } = require('./db');
 const { createAutomation } = require('./automation');
+const { createGroupEngine, DEFAULT_GROUP_INVITE_URL } = require('./group');
 
 // ---------- Config (all from environment, nothing hardcoded) ----------
 const PORT = Number(process.env.PORT || 3000);
@@ -31,6 +32,11 @@ const PREMIUM_DAYS = Number(process.env.PREMIUM_DAYS || 30);
 const PREMIUM_WEEKLY_DAYS = Number(process.env.PREMIUM_WEEKLY_DAYS || 7);
 const BOOST_DAYS = Number(process.env.BOOST_DAYS || 7);
 const WEBHOOK_SECRET = process.env.WEBHOOK_SECRET || '';
+// Telegram group: main organic marketing channel. GROUP_CHAT_ID can stay
+// empty at first; the bot detects and stores it from the first group
+// message and the admin panel shows it for copying into env.
+const GROUP_CHAT_ID = process.env.GROUP_CHAT_ID || '';
+const GROUP_INVITE_URL = process.env.GROUP_INVITE_URL || DEFAULT_GROUP_INVITE_URL;
 // Overridable only so tests can point at a mock Telegram API. Production
 // leaves this unset and talks to the real api.telegram.org.
 const TELEGRAM_API_BASE = (process.env.TELEGRAM_API_BASE || 'https://api.telegram.org').replace(/\/$/, '');
@@ -190,6 +196,7 @@ function initDb() {
       await addColumn('users', 'boosted_until', 'TEXT');
       await addColumn('users', 'referral_rewarded', 'INTEGER NOT NULL DEFAULT 0');
       await addColumn('users', 'is_verified', 'INTEGER NOT NULL DEFAULT 0');
+      await addColumn('profiles', 'group_highlight_opt_in', 'INTEGER NOT NULL DEFAULT 0');
       await automation.init();
     })();
   }
@@ -290,7 +297,8 @@ async function sendTelegram(chatId, text) {
     reply_markup: APP_URL ? { inline_keyboard: [[{ text: 'জীবনসঙ্গী খুলুন', web_app: { url: APP_URL } }]] } : undefined });
   return !!data.ok;
 }
-const automation = createAutomation({ db, sendTelegram, ageFromDob: (dob) => ageFromDob(dob), refundPayment });
+const group = createGroupEngine({ db, telegramApi, appUrl: APP_URL, inviteUrl: GROUP_INVITE_URL, groupChatId: GROUP_CHAT_ID });
+const automation = createAutomation({ db, sendTelegram, ageFromDob: (dob) => ageFromDob(dob), refundPayment, group });
 
 // ---------- Helpers ----------
 function send(res, status, obj) {
@@ -440,6 +448,11 @@ async function handleApi(req, res, url) {
   if (method === 'POST' || method === 'PUT') {
     try { body = await readBody(req); }
     catch (e) { return send(res, 400, { error: e.message }); }
+  }
+
+  // --- Public config (group invite for the home banner) ---
+  if (route === '/api/config' && method === 'GET') {
+    return send(res, 200, { group_invite_url: GROUP_INVITE_URL, app_url: APP_URL || null });
   }
 
   // --- Auth: browser demo login (username + password) ---
@@ -722,7 +735,8 @@ async function handleApi(req, res, url) {
       is_verified: !!me.is_verified,
       ...(await verificationInfo(me)),
       referral_code: me.referral_code,
-      profile: profile ? { ...publicProfile(profile), dob: profile.dob, pref_age_min: profile.pref_age_min, pref_age_max: profile.pref_age_max, pref_district: profile.pref_district, pref_country: profile.pref_country } : null,
+      group_invite_url: GROUP_INVITE_URL,
+      profile: profile ? { ...publicProfile(profile), dob: profile.dob, pref_age_min: profile.pref_age_min, pref_age_max: profile.pref_age_max, pref_district: profile.pref_district, pref_country: profile.pref_country, group_highlight_opt_in: !!profile.group_highlight_opt_in } : null,
     });
   }
 
@@ -752,7 +766,7 @@ async function handleApi(req, res, url) {
       photoPath = body.photo_data;
     }
 
-    const existing = await db.get('SELECT photo FROM profiles WHERE user_id = ?', [me.id]);
+    const existing = await db.get('SELECT photo, group_highlight_opt_in FROM profiles WHERE user_id = ?', [me.id]);
     const vals = {
       user_id: me.id,
       name, gender, dob, district,
@@ -770,11 +784,16 @@ async function handleApi(req, res, url) {
       pref_district: String(body.pref_district || '').trim().slice(0, 60),
       pref_country: String(body.pref_country || '').trim().slice(0, 60),
       photo: photoPath !== null ? photoPath : (existing ? existing.photo : ''),
+      // Group highlight is opt-in only, default off. Onboarding does not
+      // send this field, so an existing choice is preserved.
+      group_highlight_opt_in: body.group_highlight_opt_in === undefined
+        ? (existing ? existing.group_highlight_opt_in || 0 : 0)
+        : (body.group_highlight_opt_in ? 1 : 0),
     };
     if (vals.pref_age_min && vals.pref_age_max && vals.pref_age_min > vals.pref_age_max) {
       return send(res, 400, { error: 'পছন্দের বয়সের range ঠিক করুন।' });
     }
-    const cols = ['user_id','name','gender','dob','district','country','city','probashi','profession','education','marital_status','religious_practice','height_cm','about','pref_age_min','pref_age_max','pref_district','pref_country','photo'];
+    const cols = ['user_id','name','gender','dob','district','country','city','probashi','profession','education','marital_status','religious_practice','height_cm','about','pref_age_min','pref_age_max','pref_district','pref_country','photo','group_highlight_opt_in'];
     const updates = cols.slice(1).map((c) => `${c}=excluded.${c}`).join(', ');
     await db.run(
       `INSERT INTO profiles (${cols.join(',')},updated_at) VALUES (${cols.map(() => '?').join(',')},datetime('now'))
@@ -946,6 +965,16 @@ async function handleApi(req, res, url) {
     return send(res, 200, { ok: true, notify_opt_out: !!body.opt_out });
   }
 
+  // --- Telegram group highlight opt-in (default off) ---
+  if (route === '/api/profile/group-highlight' && method === 'POST') {
+    const profile = await db.get('SELECT user_id FROM profiles WHERE user_id = ?', [me.id]);
+    if (!profile) return send(res, 400, { error: 'আগে profile তৈরি করুন।', need_profile: true });
+    const optIn = body.opt_in ? 1 : 0;
+    await db.run('UPDATE profiles SET group_highlight_opt_in = ? WHERE user_id = ?', [optIn, me.id]);
+    return send(res, 200, { ok: true, group_highlight_opt_in: !!optIn,
+      note: optIn ? 'গ্রুপে নাম ছবি ছাড়া শুধু বয়স, জেলা, পেশা আর খোঁজের তথ্য দেখানো হবে।' : 'গ্রুপ highlight বন্ধ করা হয়েছে।' });
+  }
+
   // --- Premium / Telegram Stars ---
   if (route === '/api/premium' && method === 'GET') {
     return send(res, 200, {
@@ -974,6 +1003,8 @@ async function handleApi(req, res, url) {
       invite_link: APP_URL ? `${APP_URL}?ref=${me.referral_code}` : `?ref=${me.referral_code}`,
       telegram_start_param: `ref_${me.referral_code}`,
       invited, rewarded,
+      group_invite_url: GROUP_INVITE_URL,
+      share_text: 'জীবনসঙ্গীতে আমার profile আছে। তুমিও profile তৈরি করো, দুজনেই 7 দিন Premium ফ্রি পাব। আমাদের Telegram গ্রুপেও যোগ দাও: ' + GROUP_INVITE_URL,
       reward_text: 'বন্ধু profile তৈরি করলেই দুজনেই 7 দিন Premium ফ্রি।',
     });
   }
@@ -1150,6 +1181,9 @@ async function handleWebhook(req, res) {
       await handleSuccessfulPayment(msg);
       return send(res, 200, { ok: true });
     }
+    // Telegram group: welcome, commands, anti-spam moderation.
+    const groupResult = await group.handleUpdate(update);
+    if (groupResult) return send(res, 200, { ok: true });
     if (msg && typeof msg.text === 'string' && msg.text.startsWith('/start')) {
       await sendTelegram(msg.chat.id,
         'আসসালামু আলাইকুম। জীবনসঙ্গীতে স্বাগতম।\nবাংলাদেশি আর প্রবাসী পাত্র পাত্রীর জন্য বিয়ের matchmaking।\nনিচের button চেপে শুরু করুন।');
@@ -1211,4 +1245,4 @@ if (require.main === module) {
     console.log('Admin automation: scheduler চালু (moderation/verification/cleanup প্রতি ঘণ্টা, বাকি প্রতিদিন)');
   })).catch((err) => { console.error('Database init ব্যর্থ:', err.message); process.exit(1); });
 }
-module.exports = { server, db, initDb, automation };
+module.exports = { server, db, initDb, automation, group };

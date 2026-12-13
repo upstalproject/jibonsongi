@@ -18,7 +18,7 @@ const DEFAULT_BANNED_WORDS = [
   'লটারি', 'lottery winner', 'visa processing fee', 'ভিসা করে দেব',
 ];
 const crypto = require('crypto');
-const AUTOMATIONS = ['moderation', 'verification', 'quality', 'daily_report', 'engagement', 'cleanup'];
+const AUTOMATIONS = ['moderation', 'verification', 'quality', 'daily_report', 'engagement', 'cleanup', 'group_marketing'];
 // How often each job is due. Checked every AUTOMATION_TICK_MS.
 const JOB_INTERVALS_MS = {
   moderation: 60 * 60 * 1000,        // hourly
@@ -27,6 +27,7 @@ const JOB_INTERVALS_MS = {
   daily_report: 24 * 60 * 60 * 1000, // daily
   engagement: 24 * 60 * 60 * 1000,   // daily
   cleanup: 60 * 60 * 1000,           // hourly
+  group_marketing: 60 * 60 * 1000,   // hourly check, posts in Dhaka morning/evening slots
 };
 
 const AUTO_SCHEMA = `
@@ -152,7 +153,7 @@ function inspectPhoto(photo) {
 }
 
 function createAutomation(deps) {
-  const { db, sendTelegram, ageFromDob, refundPayment } = deps;
+  const { db, sendTelegram, ageFromDob, refundPayment, group } = deps;
   const nowIso = () => new Date().toISOString();
   const daysAgoIso = (d) => new Date(Date.now() - d * 86400000).toISOString();
 
@@ -180,6 +181,7 @@ function createAutomation(deps) {
       await add('verification_requests', 'checklist', 'TEXT', vrCols);
       await add('verification_requests', 'checked_at', 'TEXT', vrCols);
     }
+    if (group) await group.init();
     for (const job of AUTOMATIONS) {
       await db.run('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)', ['auto_' + job, '1']);
     }
@@ -542,6 +544,10 @@ function createAutomation(deps) {
       stars_total_completed: await sumStars("SELECT COALESCE(SUM(stars),0) AS s FROM payments WHERE status = 'completed'"),
       verified_auto_approved_today: await count(`SELECT COUNT(*) AS c FROM automation_log WHERE action = 'verification_auto_approved' AND created_at > ${since}`),
       verified_auto_rejected_today: await count(`SELECT COUNT(*) AS c FROM automation_log WHERE action IN ('auto_rejected','expired_incomplete') AND created_at > ${since}`),
+      group_welcomes_today: await sumStars(`SELECT COUNT(*) AS s FROM group_events WHERE kind = 'welcome' AND created_at > ${since}`),
+      group_posts_today: await sumStars(`SELECT COUNT(*) AS s FROM group_posts WHERE status = 'sent' AND created_at > ${since}`),
+      group_spam_deleted_today: await sumStars(`SELECT COUNT(*) AS s FROM group_events WHERE kind = 'spam_deleted' AND created_at > ${since}`),
+      group_muted_today: await sumStars(`SELECT COUNT(*) AS s FROM group_events WHERE kind = 'user_muted' AND created_at > ${since}`),
     };
     const day = new Date().toISOString().slice(0, 10);
     const body = [
@@ -556,6 +562,7 @@ function createAutomation(deps) {
       `Verified badge auto-অনুমোদন: ${stats.verified_auto_approved_today}, auto-বাতিল: ${stats.verified_auto_rejected_today}`,
       `আজকের Stars আয়: ${stats.stars_earned_today} ⭐${stats.stars_refunded_today ? `, refund: ${stats.stars_refunded_today} ⭐` : ''}`,
       `মোট Stars আয়: ${stats.stars_total_completed} ⭐`,
+      `Telegram group: নতুন সদস্য welcome ${stats.group_welcomes_today}, post ${stats.group_posts_today}, spam মুছেছে ${stats.group_spam_deleted_today}, mute ${stats.group_muted_today}`,
       `মোট user: ${stats.total_users}, profile: ${stats.total_profiles}, premium: ${stats.premium_users}`,
     ].join('\n');
     return { day, body, stats };
@@ -638,6 +645,20 @@ function createAutomation(deps) {
     return { premium_downgraded: premiumDowngraded, old_notifications_deleted: notificationsDeleted, throttled };
   }
 
+  // ---------- Job 6: Telegram group marketing ----------
+  // Morning anonymized profile highlight (opted-in users only), evening
+  // engagement question, Monday tips, Tue/Fri soft premium mention.
+  // Slot timing and once-per-day guards live in group.js.
+  async function jobGroupMarketing(opts = {}) {
+    if (!group) return { skipped: 'group_engine_not_configured', sent: [] };
+    const result = await group.runMarketing({ force: !!opts.force });
+    if (result.sent && result.sent.length) {
+      await log('group_marketing', 'posts_sent', null,
+        result.sent.map((x) => x.slot).join(', ') + ' -> chat ' + result.chat_id);
+    }
+    return result;
+  }
+
   const JOBS = {
     moderation: jobModeration,
     verification: jobVerification,
@@ -645,6 +666,7 @@ function createAutomation(deps) {
     daily_report: jobDailyReport,
     engagement: jobEngagement,
     cleanup: jobCleanup,
+    group_marketing: jobGroupMarketing,
   };
 
   async function isEnabled(job) { return (await getSetting('auto_' + job, '1')) === '1'; }
@@ -654,7 +676,7 @@ function createAutomation(deps) {
     if (!force && !(await isEnabled(job))) return { job, skipped: 'disabled' };
     if (!(await acquireLock())) return { job, skipped: 'locked' };
     try {
-      const result = await JOBS[job]();
+      const result = await JOBS[job]({ force });
       await setSetting('auto_last_run_' + job, nowIso());
       await log(job, 'run_completed', null, JSON.stringify(result).slice(0, 300));
       return { job, ok: true, result };
@@ -713,7 +735,8 @@ function createAutomation(deps) {
         if (r.status === 'pending') verification.pending += r.c;
       }
     } catch { /* verification table not created yet */ }
-    return { jobs, log: logRows, flags, daily_reports: reports, banned_words: await bannedWords(), verification };
+    const groupStatus = group ? await group.status().catch(() => null) : null;
+    return { jobs, log: logRows, flags, daily_reports: reports, banned_words: await bannedWords(), verification, group: groupStatus };
   }
 
   return {

@@ -332,6 +332,106 @@ Stars ফেরত দিয়ে বাতিল হয়। Admin panel এ 
 app এর বাকি সব চলতে থাকবে।
 
 
+
+## Telegram গ্রুপ: marketing এর মূল channel
+
+গ্রুপ invite link: https://t.me/+25Z3ZHDghc03YWRl
+এই গ্রুপই app এর প্রধান organic marketing channel। Bot গ্রুপে থাকলে
+নিজে নিজে চালাবে: নতুন সদস্যকে স্বাগতম, `/start` `/app` `/premium`
+`/rules` command এর উত্তর, spam (বাইরের link, বিকাশ/নগদ নম্বর, টাকা
+চাওয়া, একই message বারবার) মুছে দেওয়া, বারবার নিয়ম ভাঙলে 1 ঘণ্টা
+mute, আর প্রতিদিন marketing post। Admin এর message কখনো মোছা হয় না।
+Bot এর উত্তর rate-limit করা, গ্রুপে spam করবে না।
+
+সৎ কথা: **bot নিজে নিজে গ্রুপে ঢুকতে পারে না।** মালিককে একবার
+হাতে করে নিচের setup টা করতে হবে, তারপর সব automation চলবে।
+
+### মালিকের setup (একবার, ৫ মিনিট)
+
+1. Telegram গ্রুপ খুলুন, গ্রুপের নামের উপর চাপ দিন, **Add members** থেকে
+   `@JibonSongiBot` যোগ করুন।
+2. গ্রুপের **Administrators** এ গিয়ে bot কে admin করুন। Permission দিন:
+   **Delete messages**, **Pin messages**, **Restrict members**
+   (বাকিগুলো বন্ধ রাখলেও চলবে)।
+3. BotFather এ bot এর **Group Privacy** বন্ধ করুন, নাহলে bot শুধু
+   command দেখবে, spam দেখবে না: @BotFather, `/mybots`, bot বেছে নিন,
+   **Bot Settings**, **Group Privacy**, **Turn off**।
+4. গ্রুপে নিজে একটা message দিন। Bot chat ID ধরে ফেলবে। Admin panel
+   (`/admin.html`) এর "Telegram গ্রুপ" অংশে chat ID দেখা যাবে।
+5. Render এ env বসান: `GROUP_INVITE_URL=https://t.me/+25Z3ZHDghc03YWRl`
+   আর admin panel থেকে পাওয়া ID টা `GROUP_CHAT_ID` তে। ID না বসালেও
+   bot ধরা ID দিয়েই চলবে, তবে বসিয়ে রাখা নিরাপদ।
+6. নিচের pinned post টা গ্রুপে পাঠিয়ে **pin** করে দিন। গ্রুপের
+   description এ নিচের লেখাটা বসান।
+
+### Pinned post (copy করে গ্রুপে পাঠিয়ে pin করুন)
+
+```
+🌸 জীবনসঙ্গী গ্রুপে স্বাগতম 🌸
+
+বাংলাদেশি আর প্রবাসী পাত্র পাত্রীর বিয়ের matchmaking।
+এখানে প্রতিদিন নতুন profile এর খবর, বিয়ে নিয়ে আলোচনা আর টিপস পাবেন।
+
+কীভাবে শুরু করবেন:
+১. @JibonSongiBot খুলে app এ profile তৈরি করুন (ফ্রি)
+২. পছন্দের profile দেখে আগ্রহ পাঠান
+৩. দুজনের আগ্রহ মিললেই chat খুলবে, নম্বর গোপন থাকবে
+৪. বন্ধুদের এই গ্রুপে invite করুন: https://t.me/+25Z3ZHDghc03YWRl
+   বন্ধু profile তৈরি করলে দুজনেই 7 দিন Premium ফ্রি
+
+নিয়ম: টাকা চাওয়া, বিকাশ/নগদ নম্বর, বাইরের link সম্পূর্ণ নিষেধ।
+কেউ টাকা চাইলে দেবেন না, admin কে জানান। শুধু 18+ দের জন্য।
+
+/app লিখলেই app এর button আসবে। /rules লিখলে নিয়ম দেখবেন।
+```
+
+### গ্রুপের description (copy করে বসান)
+
+```
+জীবনসঙ্গী: বাংলাদেশি আর প্রবাসী পাত্র পাত্রীর বিয়ের matchmaking।
+প্রতিদিন profile highlight, আলোচনা আর টিপস। App: @JibonSongiBot
+টাকা চাওয়া আর বাইরের link নিষেধ। শুধু 18+।
+```
+
+### গ্রুপের নিয়ম (bot /rules দিলে এটাই পাঠায়)
+
+```
+📜 গ্রুপের নিয়ম
+১. শুধু 18+ দের জন্য। সম্মানজনক ভাষায় কথা বলুন।
+২. টাকা চাওয়া, বিকাশ/নগদ নম্বর, registration fee সম্পূর্ণ নিষেধ। এমন post মুছে দেওয়া হবে।
+৩. বাইরের link, বিজ্ঞাপন আর একই message বারবার পাঠানো যাবে না।
+৪. ফোন নম্বর বা ব্যক্তিগত তথ্য গ্রুপে দেবেন না। পরিচয় হবে app এর ভেতরে নিরাপদে।
+৫. ভুয়া profile বা প্রতারণা দেখলে admin কে জানান।
+নিয়ম ভাঙলে message মুছে যাবে, বারবার ভাঙলে কিছুক্ষণ mute করা হবে।
+```
+
+### প্রতিদিনের marketing rhythm (automation নিজে করে)
+
+| সময় (ঢাকা) | Post | বিবরণ |
+|---|---|---|
+| সকাল ৯টার পর | Profile highlight | শুধু যারা app এ অনুমতি দিয়েছেন তাদের profile, নাম ছবি ছাড়া শুধু বয়স, জেলা, পেশা, কেমন সঙ্গী খুঁজছেন। অনুমতি দেওয়া কেউ না থাকলে সাধারণ আমন্ত্রণ post |
+| রাত ৮টার পর | আলোচনার প্রশ্ন | ৩২টা ঘূর্ণায়মান বাংলা প্রশ্ন, বিয়ে আর প্রবাসী জীবন নিয়ে, উত্তর comment এ |
+| সোমবার সকাল | সফল match এর টিপস | সপ্তাহে একটা করে ব্যবহারিক টিপস |
+| মঙ্গল ও শুক্র রাত | Premium এর নরম উল্লেখ | সপ্তাহে সর্বোচ্চ দুইবার, এর বেশি নয় |
+| নতুন সদস্য এলেই | Welcome message | App button আর বন্ধু invite করার আহ্বানসহ |
+
+সব post এ app খোলার button আর গ্রুপ invite button থাকে। একই profile
+৩০ দিনের মধ্যে দুইবার highlight হয় না। Admin panel এ post এর log,
+welcome সংখ্যা, spam মোছা আর mute এর হিসাব দেখা যায়, daily report এও
+গ্রুপের কার্যকলাপ আসে।
+
+### ৩০ দিনের organic বৃদ্ধির ছন্দ
+
+| সপ্তাহ | লক্ষ্য | যা হবে |
+|---|---|---|
+| ১ | ভিত্তি | প্রতিদিন highlight আর আলোচনা, pinned post থেকে app এ profile, সদস্যরা বন্ধু invite করলে referral Premium |
+| ২ | আলোচনা জমানো | প্রশ্নের উত্তরে bot এর welcome আর command সক্রিয়, spam পরিষ্কার থাকায় গ্রুপ নিরাপদ মনে হবে |
+| ৩ | বিশ্বাস তৈরি | টিপস post, যাচাই করা profile এর highlight, সফল match হলে (অনুমতি নিয়ে) গ্রুপে জানানো |
+| ৪ | অভ্যাস তৈরি | সকাল রাতের ছন্দে সদস্যরা নিজে থেকে আসবে, invite link share বাড়বে, Premium উল্লেখ থেকে আয় শুরু |
+
+কোনো কেনা সদস্য, ভুয়া engagement বা spam invite নয়। বৃদ্ধি আসবে
+প্রতিদিনের কাজের post, referral আর সদস্যদের নিজের invite থেকে।
+
 ## Before public launch checklist
 
 1. Owner creates the bot in BotFather and sets `BOT_TOKEN` and `APP_URL` (steps above).
@@ -350,10 +450,11 @@ app এর বাকি সব চলতে থাকবে।
 - `server.js` backend, API, webhook, static serving
 - `db.js` database adapter: Turso HTTP API in production, local SQLite in dev
 - `render.yaml` Render Blueprint for one-click free deploy
-- `automation.js` admin automation engine (moderation, quality, report, engagement, cleanup)
+- `automation.js` admin automation engine (moderation, verification, quality, report, engagement, cleanup, group marketing)
+- `group.js` Telegram group automation: welcome, commands, anti-spam, daily marketing posts
 - `public/index.html` the whole Mini App frontend
 - `public/admin.html` admin automation dashboard (Bangla labels)
 - `public/privacy.html`, `public/terms.html`
 - `seed.js` fake demo profiles for local testing
-- `test.js` tests (Turso mock, integration, automation, Stars payment with mock Telegram API, BD pricing, weekly pack, verified auto-approval, auto-rejection refund, borderline checklist, 7-day expiry, manual override)
+- `test.js` tests (Turso mock, integration, automation, Stars payment with mock Telegram API, BD pricing, weekly pack, verified auto-approval, auto-rejection refund, borderline checklist, 7-day expiry, manual override, Telegram group welcome/commands/spam/mute/marketing)
 - `.env.example` environment template

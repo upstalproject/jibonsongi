@@ -577,6 +577,40 @@ async function handleApi(req, res, url) {
   if (route.startsWith('/api/admin/')) {
     if (!ADMIN_PASSWORD) return send(res, 501, { error: 'ADMIN_PASSWORD set করা নেই।' });
     if (req.headers['x-admin-password'] !== ADMIN_PASSWORD) return send(res, 401, { error: 'Admin password ভুল।' });
+    if (route === '/api/admin/setup-bot' && method === 'POST') {
+      // One-click bot wiring after BOT_TOKEN is added to the host env:
+      // webhook (with secret), Mini App menu button, then verify both.
+      // The token and webhook secret never appear in the response.
+      if (!BOT_TOKEN) return send(res, 400, { error: 'BOT_TOKEN set করা নেই। আগে hosting এর environment variable এ BOT_TOKEN বসিয়ে আবার deploy করুন, তারপর আবার চেষ্টা করুন।' });
+      const appUrl = APP_URL.replace(/\/+$/, '');
+      if (!appUrl) return send(res, 400, { error: 'APP_URL set করা নেই। আগে hosting এর environment variable এ APP_URL বসিয়ে আবার deploy করুন।' });
+      const webhookUrl = appUrl + '/webhook';
+      const allowedUpdates = ['message', 'pre_checkout_query', 'chat_member', 'my_chat_member'];
+      const setWebhook = await telegramApi('setWebhook', {
+        url: webhookUrl,
+        ...(WEBHOOK_SECRET ? { secret_token: WEBHOOK_SECRET } : {}),
+        allowed_updates: allowedUpdates,
+      });
+      const menuButton = await telegramApi('setChatMenuButton', {
+        menu_button: { type: 'web_app', text: 'জীবনসঙ্গী খুলুন', web_app: { url: appUrl } },
+      });
+      const meBot = await telegramApi('getMe', {});
+      const webhookInfo = await telegramApi('getWebhookInfo', {});
+      const info = (webhookInfo && webhookInfo.result) || {};
+      const ok = !!(setWebhook.ok && menuButton.ok && meBot.ok && webhookInfo.ok);
+      return send(res, ok ? 200 : 502, {
+        ok,
+        bot_username: (meBot.result && meBot.result.username) || null,
+        bot: meBot.result ? { id: meBot.result.id, username: meBot.result.username || null, first_name: meBot.result.first_name || null } : null,
+        webhook_url: info.url || webhookUrl,
+        pending_update_count: typeof info.pending_update_count === 'number' ? info.pending_update_count : null,
+        allowed_updates: info.allowed_updates || allowedUpdates,
+        set_webhook: setWebhook.ok ? true : { ok: false, description: setWebhook.description || 'setWebhook ব্যর্থ হয়েছে' },
+        menu_button: menuButton.ok ? menuButton.result : { ok: false, description: menuButton.description || 'setChatMenuButton ব্যর্থ হয়েছে' },
+        menu_button_result: menuButton.ok ? menuButton.result : null,
+        ...(ok ? {} : { error: 'Bot setup পুরোপুরি হয়নি। উপরের বিবরণ দেখুন।' }),
+      });
+    }
     if (route === '/api/admin/profiles' && method === 'GET') {
       const rows = await db.all(
         'SELECT p.*, u.username, u.telegram_id, u.banned, u.is_premium, u.is_verified FROM profiles p JOIN users u ON u.id = p.user_id ORDER BY p.updated_at DESC'

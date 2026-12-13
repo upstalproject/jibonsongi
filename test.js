@@ -68,6 +68,7 @@ async function starsPaymentTests() {
   console.log('Telegram Stars payment test (mock Telegram API)');
   const http = require('http');
   const tgCalls = [];
+  let mockWebhook = { url: '', pending_update_count: 0, allowed_updates: [] };
   const mockTg = http.createServer((req, res) => {
     let data = '';
     req.on('data', (c) => { data += c; });
@@ -79,6 +80,9 @@ async function starsPaymentTests() {
       if (method === 'createInvoiceLink') result = 'https://t.me/$mockinvoice123';
       if (method === 'sendMessage') result = { message_id: 9000 + tgCalls.length };
       if (method === 'getChatMember') result = { status: Number(body.user_id) === 555 ? 'administrator' : 'member' };
+      if (method === 'setWebhook') mockWebhook = { url: body.url, pending_update_count: 3, allowed_updates: body.allowed_updates };
+      if (method === 'getMe') result = { id: 424242, is_bot: true, first_name: 'জীবনসঙ্গী', username: 'JibonSongiBot' };
+      if (method === 'getWebhookInfo') result = { ...mockWebhook };
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ ok: true, result }));
     });
@@ -188,8 +192,34 @@ async function starsPaymentTests() {
     row = pdb.prepare('SELECT * FROM payments WHERE payload = ?').get(payload2);
     check('mismatch payment marked failed', row.status === 'failed');
 
-    // Admin payments view + totals
+    // Admin setup-bot: webhook + menu button via mock Telegram API
     const adminH = { 'x-admin-password': 'test-admin-pass' };
+    r = await pcall('POST', '/api/admin/setup-bot', {}, null, { 'x-admin-password': 'wrong' });
+    check('setup-bot rejects wrong admin password', r.status === 401);
+    r = await pcall('POST', '/api/admin/setup-bot', {}, null, adminH);
+    check('setup-bot ok with bot username and webhook info', r.status === 200 && r.data.ok === true
+      && r.data.bot_username === 'JibonSongiBot'
+      && r.data.webhook_url === 'https://jibonsongi.example.com/webhook'
+      && r.data.pending_update_count === 3
+      && r.data.menu_button === true && r.data.menu_button_result === true, JSON.stringify(r.data));
+    check('setup-bot response leaks no token or secret',
+      !JSON.stringify(r.data).includes('test-bot-token') && !JSON.stringify(r.data).includes('test-webhook-secret'));
+    const setHook = tgCalls.find((c) => c.method === 'setWebhook');
+    check('setWebhook payload url, secret, allowed updates', !!setHook
+      && setHook.body.url === 'https://jibonsongi.example.com/webhook'
+      && setHook.body.secret_token === 'test-webhook-secret'
+      && JSON.stringify(setHook.body.allowed_updates) === JSON.stringify(['message', 'pre_checkout_query', 'chat_member', 'my_chat_member']),
+      JSON.stringify(setHook && setHook.body));
+    const menuCall = tgCalls.find((c) => c.method === 'setChatMenuButton');
+    check('setChatMenuButton web_app payload', !!menuCall
+      && menuCall.body.menu_button.type === 'web_app'
+      && menuCall.body.menu_button.text === 'জীবনসঙ্গী খুলুন'
+      && menuCall.body.menu_button.web_app.url === 'https://jibonsongi.example.com',
+      JSON.stringify(menuCall && menuCall.body));
+    check('setup-bot verified via getMe and getWebhookInfo',
+      tgCalls.some((c) => c.method === 'getMe') && tgCalls.some((c) => c.method === 'getWebhookInfo'));
+
+    // Admin payments view + totals
     r = await pcall('GET', '/api/admin/payments', null, null, adminH);
     check('admin payments list and totals', r.status === 200 && r.data.totals.completed_stars === 300
       && r.data.totals.completed_count === 2 && r.data.totals.failed_count === 1
@@ -952,6 +982,9 @@ async function netlifyFunctionTests() {
     check('admin stats with funnel', r.status === 200 && r.data.users >= 10 && r.data.funnel.profile_completed >= 2 && r.data.funnel.first_match >= 1, JSON.stringify(r.data));
     r = await call('POST', '/api/admin/notify-daily', {}, null, { 'x-admin-password': 'test-admin-pass' });
     check('daily notify hook dry run', r.data.dry_run === true);
+    r = await call('POST', '/api/admin/setup-bot', {}, null, { 'x-admin-password': 'test-admin-pass' });
+    check('setup-bot without BOT_TOKEN returns 400 Bangla error', r.status === 400
+      && typeof r.data.error === 'string' && r.data.error.includes('BOT_TOKEN set করা নেই'), JSON.stringify(r.data));
     r = await call('POST', '/api/admin/ban', { user_id: inviterId }, null, { 'x-admin-password': 'test-admin-pass' });
     check('admin ban works', r.data.banned === true);
     r = await call('GET', '/api/me', null, inviterToken);

@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>জীবনসঙ্গী Admin Automation</title>
+<style>
+  body{font-family:system-ui,sans-serif;background:#fdf6ec;color:#3a1420;margin:0;padding:16px;max-width:900px;margin-inline:auto}
+  h1{color:#7a1230;font-size:22px} h2{color:#7a1230;font-size:17px;margin-top:28px}
+  .card{background:#fff;border:1px solid #ecd9c8;border-radius:14px;padding:14px;margin:10px 0;box-shadow:0 2px 8px rgba(122,18,48,.06)}
+  button{background:#7a1230;color:#fff;border:0;border-radius:10px;padding:8px 14px;cursor:pointer;font-size:14px}
+  button.ghost{background:#fff;color:#7a1230;border:1px solid #7a1230}
+  button:disabled{opacity:.5}
+  input,textarea{width:100%;padding:10px;border:1px solid #d9bfa8;border-radius:10px;box-sizing:border-box;font-size:15px}
+  table{width:100%;border-collapse:collapse;font-size:14px} td,th{padding:7px 6px;border-bottom:1px solid #f0e2d4;text-align:left;vertical-align:top}
+  .muted{color:#8a6a72;font-size:13px} .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  .badge{background:#f7e3c8;color:#7a4a00;border-radius:20px;padding:2px 10px;font-size:12px}
+  .badge.red{background:#f9d7dc;color:#8c1028} .badge.green{background:#d9efd9;color:#1d5c1d}
+  pre{white-space:pre-wrap;background:#fff8f0;border-radius:10px;padding:10px;font-size:13px}
+</style>
+</head>
+<body>
+<h1>জীবনসঙ্গী Admin Automation</h1>
+<p class="muted">সব admin কাজ automation করে। আপনি শুধু মাঝে মাঝে flag queue টা দেখলেই হবে।</p>
+<div class="card" id="loginCard">
+  <label>Admin password</label>
+  <input type="password" id="pw" placeholder="ADMIN_PASSWORD">
+  <div style="height:8px"></div>
+  <button onclick="login()">ঢুকুন</button>
+  <span class="muted" id="loginMsg"></span>
+</div>
+<div id="dash" style="display:none">
+  <div class="row">
+    <button onclick="runJob('all')">সব automation এখনই চালান</button>
+    <button class="ghost" onclick="load()">Refresh</button>
+    <span class="muted" id="runMsg"></span>
+  </div>
+  <h2>💰 Payment ও Stars আয়</h2>
+  <div class="card" id="paymentsBox"><p class="muted">লোড হচ্ছে...</p></div>
+  <h2>✓ যাচাই করা প্রোফাইল badge (automation সিদ্ধান্তের log)</h2>
+  <p class="muted">অনুমোদন automation নিজে করে। আপনি শুধু ব্যতিক্রমে override করবেন। Badge মানে profile যাচাই pass, সরকারি পরিচয়পত্র যাচাই নয়।</p>
+  <div class="card" id="verifBox"><p class="muted">লোড হচ্ছে...</p></div>
+  <h2>Automation অবস্থা</h2>
+  <div class="card"><table id="jobsTable"></table></div>
+  <h2>যাচাই বাকি flag (সন্দেহজনক profile/chat)</h2>
+  <div class="card" id="flagsBox"></div>
+  <h2>Daily report</h2>
+  <div class="card" id="reportsBox"></div>
+  <h2>নিষিদ্ধ শব্দ</h2>
+  <div class="card">
+    <p class="muted">প্রতি line এ একটা শব্দ বা বাক্য। এগুলো profile/chat এ পেলে flag হবে।</p>
+    <textarea id="bannedWords" rows="8"></textarea>
+    <div style="height:8px"></div>
+    <button onclick="saveWords()">Save করুন</button> <span class="muted" id="wordsMsg"></span>
+  </div>
+  <h2>Automation log (সাম্প্রতিক কাজ)</h2>
+  <div class="card"><table id="logTable"></table></div>
+</div>
+<script>
+const JOB_NAMES = {moderation:'প্রতারণা যাচাই (moderation)', verification:'Verified badge auto-যাচাই', quality:'Profile quality ও dormant', daily_report:'Daily admin report', engagement:'User digest ও premium reminder', cleanup:'Cleanup ও rate limit'};
+let pw = sessionStorage.getItem('js_admin_pw') || '';
+async function api(method, route, body){
+  const res = await fetch(route,{method,headers:{'Content-Type':'application/json','x-admin-password':pw},body:body?JSON.stringify(body):undefined});
+  const data = await res.json().catch(()=>({}));
+  if(!res.ok) throw new Error(data.error||res.status);
+  return data;
+}
+async function login(){
+  pw = document.getElementById('pw').value;
+  try{ await load(); sessionStorage.setItem('js_admin_pw',pw);
+    document.getElementById('loginCard').style.display='none';
+    document.getElementById('dash').style.display='block';
+  }catch(e){ document.getElementById('loginMsg').textContent = 'Password ভুল।'; }
+}
+const PAY_STATUS = {pending:'⏳ অপেক্ষমাণ', completed:'✅ সম্পূর্ণ', refunded:'↩️ Refund হয়েছে', failed:'❌ ব্যর্থ'};
+async function loadPayments(){
+  const box = document.getElementById('paymentsBox');
+  try{
+    const d = await api('GET','/api/admin/payments');
+    const t = d.totals;
+    box.innerHTML =
+      `<p><strong>মোট আয়: ${t.net_stars} ⭐</strong> · আজকের আয়: ${t.today_stars} ⭐ · Refund: ${t.refunded_stars} ⭐</p>
+       <p class="muted">সম্পূর্ণ: ${t.completed_count}টা · অপেক্ষমাণ: ${t.pending_count}টা · Refund: ${t.refunded_count}টা · ব্যর্থ: ${t.failed_count}টা।
+       আসল Stars balance দেখতে BotFather এ /mybots, bot বেছে Payments দেখুন। টাকা তুলতে fragment.com।</p>` +
+      (d.payments.length ? '<table><tr><th>সময়</th><th>User</th><th>কী কিনেছে</th><th>Stars</th><th>অবস্থা</th><th></th></tr>' +
+        d.payments.map(pay=>`<tr><td>${new Date((pay.completed_at||pay.created_at).replace(' ','T')+'Z').toLocaleString('bn-BD')}</td>
+          <td>${pay.profile_name||pay.username||('ID '+pay.user_id)}</td>
+          <td>${{boost:'🚀 Boost',premium:'👑 Premium মাসিক',premium_weekly:'👑 Premium সাপ্তাহিক',verified:'✓ Verified যাচাই'}[pay.product]||pay.product}</td><td>${pay.stars} ⭐</td>
+          <td>${PAY_STATUS[pay.status]||pay.status}</td>
+          <td>${(pay.status==='completed'||pay.status==='failed')&&pay.telegram_payment_charge_id?`<button class="ghost" onclick="refundPayment(${pay.id})">Refund</button>`:''}</td></tr>`).join('') + '</table>'
+        : '<p class="muted">এখনো কোনো payment হয়নি।</p>');
+  }catch(e){ box.innerHTML = '<p class="muted">Payment তথ্য আনা যায়নি: '+e.message+'</p>'; }
+}
+async function refundPayment(id){
+  if(!confirm('এই payment এর Stars user কে ফেরত দেওয়া হবে, সুবিধা বন্ধ হবে। নিশ্চিত?')) return;
+  try{ await api('POST','/api/admin/payments/refund',{payment_id:id}); await loadPayments(); }
+  catch(e){ alert('Refund হয়নি: '+e.message); }
+}
+const VERIF_STATUS = {pending:'⏳ যাচাই বাকি', approved:'✅ অনুমোদিত', rejected:'❌ বাতিল', refunded:'↩️ বাতিল, Stars ফেরত', revoked:'🚫 badge তোলা হয়েছে'};
+const VERIF_DECISION = {auto_approved:'🤖 auto-অনুমোদন', auto_rejected:'🤖 auto-বাতিল', expired_incomplete:'🤖 7 দিনে অসম্পূর্ণ, বাতিল', pending:'🤖 যাচাই বাকি', manual_approved:'✋ admin override অনুমোদন', manual_rejected:'✋ admin override বাতিল', manual_revoked:'✋ admin badge তুলেছেন'};
+const esc = (t)=>String(t==null?'':t).replace(/[&<>"]/g,(c)=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+function verifReasons(v){
+  let list = [];
+  try{ list = JSON.parse(v.reasons||'[]'); }catch(e){}
+  return list.length ? list.map(esc).join('<br>') : '<span class="muted">কারণ লেখা নেই</span>';
+}
+async function loadVerifications(){
+  const box = document.getElementById('verifBox');
+  try{
+    const d = await api('GET','/api/admin/verifications');
+    const sm = d.summary || {};
+    const summary = `<p><strong>Auto-অনুমোদন: ${sm.auto_approved||0}টা</strong> · Auto-বাতিল: ${sm.auto_rejected||0}টা · 7 দিনে অসম্পূর্ণ বাতিল: ${sm.expired_incomplete||0}টা · যাচাই বাকি: ${sm.pending||0}টা · Admin override: ${sm.manual_override||0}টা</p>`;
+    box.innerHTML = summary + (d.verifications.length
+      ? '<table><tr><th>সময়</th><th>User</th><th>Stars</th><th>সিদ্ধান্ত</th><th>Score ও কারণ</th><th>Override</th></tr>' +
+        d.verifications.map(v=>`<tr><td>${new Date(v.created_at.replace(' ','T')+'Z').toLocaleString('bn-BD')}</td>
+          <td>${esc(v.profile_name||v.username||('ID '+v.user_id))}<br><span class="muted">${esc(v.district||'')} ${esc(v.country||'')} ${esc(v.profession||'')}</span></td>
+          <td>${v.stars||''} ⭐</td>
+          <td>${VERIF_STATUS[v.status]||v.status}<br><span class="muted">${VERIF_DECISION[v.decision]||''}</span></td>
+          <td>${v.score==null?'':'Score '+v.score+'<br>'}<span class="muted">${verifReasons(v)}</span></td>
+          <td><div class="row">
+            ${v.status==='pending'?`<button class="ghost" onclick="verifAction(${v.id},'approve')">Override অনুমোদন</button><button class="ghost" onclick="verifAction(${v.id},'reject')">Override বাতিল, Stars ফেরত</button>`:''}
+            ${v.status==='approved'?`<button class="ghost" onclick="verifAction(${v.id},'revoke')">Badge তুলুন</button>`:''}
+            ${(v.status==='rejected'||v.status==='refunded'||v.status==='revoked')?`<button class="ghost" onclick="verifAction(${v.id},'approve')">Override অনুমোদন</button>`:''}
+          </div></td></tr>`).join('') + '</table>'
+      : '<p class="muted">কোনো যাচাইয়ের আবেদন নেই।</p>');
+  }catch(e){ box.innerHTML = '<p class="muted">আবেদন আনা যায়নি: '+e.message+'</p>'; }
+}
+async function verifAction(id,action){
+  if(action==='reject' && !confirm('আবেদন বাতিল করে user এর Stars ফেরত দেওয়া হবে। নিশ্চিত?')) return;
+  if(action==='revoke' && !confirm('এই user এর badge তুলে নেওয়া হবে। নিশ্চিত?')) return;
+  try{ const r = await api('POST','/api/admin/verifications/decide',{request_id:id,action});
+    if(action==='reject' && !r.refund_ok) alert('আবেদন বাতিল হয়েছে, কিন্তু Stars ফেরত যায়নি: '+(r.refund_error||'')+' Payment তালিকা থেকে হাতে refund করুন।');
+    await loadVerifications(); await loadPayments();
+  }catch(e){ alert('হয়নি: '+e.message); }
+}
+async function load(){
+  loadPayments();
+  loadVerifications();
+  const d = await api('GET','/api/admin/automation');
+  const jt = document.getElementById('jobsTable');
+  jt.innerHTML = '<tr><th>কাজ</th><th>চালু?</th><th>শেষ run</th><th></th></tr>' + Object.entries(d.jobs).map(([job,j])=>
+    `<tr><td>${JOB_NAMES[job]||job}<br><span class="muted">প্রতি ${j.interval_hours} ঘণ্টা</span></td>
+     <td><label><input type="checkbox" ${j.enabled?'checked':''} onchange="toggleJob('${job}',this.checked)"> চালু</label></td>
+     <td>${j.last_run?new Date(j.last_run).toLocaleString('bn-BD'):'এখনো হয়নি'}</td>
+     <td><button class="ghost" onclick="runJob('${job}')">এখনই চালান</button></td></tr>`).join('');
+  const fb = document.getElementById('flagsBox');
+  fb.innerHTML = d.flags.length ? '<table><tr><th>User</th><th>কারণ</th><th>অবস্থা</th><th>সিদ্ধান্ত</th></tr>' +
+    d.flags.map(f=>`<tr><td>${f.profile_name||f.username||('ID '+f.user_id)}<br><span class="muted">${f.source}, score ${f.score}</span></td>
+      <td>${f.reason}</td>
+      <td><span class="badge ${f.status==='pending'?'':f.status==='auto_banned'||f.status==='banned'?'red':'green'}">${f.status}</span></td>
+      <td><div class="row">
+        ${f.status==='pending'?`<button class="ghost" onclick="flagAction(${f.id},'approve')">ঠিক আছে</button><button onclick="flagAction(${f.id},'ban')">Ban</button>`:''}
+        ${f.banned?`<button class="ghost" onclick="flagAction(${f.id},'unban')">Ban তুলুন</button>`:''}
+      </div></td></tr>`).join('') + '</table>'
+    : '<p class="muted">কোনো flag নেই। সব পরিষ্কার।</p>';
+  document.getElementById('reportsBox').innerHTML = d.daily_reports.length
+    ? d.daily_reports.map(r=>`<pre>${r.body}</pre>`).join('') : '<p class="muted">এখনো report তৈরি হয়নি।</p>';
+  document.getElementById('bannedWords').value = (d.banned_words||[]).join('\n');
+  document.getElementById('logTable').innerHTML = '<tr><th>সময়</th><th>কাজ</th><th>বিবরণ</th></tr>' +
+    d.log.slice(0,50).map(l=>`<tr><td>${new Date(l.created_at.replace(' ','T')+'Z').toLocaleString('bn-BD')}</td><td>${JOB_NAMES[l.job]||l.job}<br><span class="muted">${l.action}${l.user_id?' · user '+l.user_id:''}</span></td><td>${l.reason||''}</td></tr>`).join('');
+}
+async function runJob(job){
+  document.getElementById('runMsg').textContent = 'চলছে...';
+  try{ await api('POST','/api/admin/automation/run',{job}); document.getElementById('runMsg').textContent='হয়ে গেছে।'; await load(); }
+  catch(e){ document.getElementById('runMsg').textContent = 'হয়নি: '+e.message; }
+}
+async function toggleJob(job,enabled){ await api('POST','/api/admin/automation/toggle',{job,enabled}); }
+async function flagAction(id,action){ await api('POST','/api/admin/automation/flag',{flag_id:id,action}); await load(); }
+async function saveWords(){
+  const words = document.getElementById('bannedWords').value.split('\n').map(s=>s.trim()).filter(Boolean);
+  await api('POST','/api/admin/automation/banned-words',{words});
+  document.getElementById('wordsMsg').textContent = 'Save হয়েছে।';
+}
+if(pw){ document.getElementById('pw').value = pw; login(); }
+</script>
+</body>
+</html>

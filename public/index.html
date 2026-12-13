@@ -1,0 +1,779 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<title>জীবনসঙ্গী | JibonSongi পাত্র পাত্রী বিয়ে</title>
+<meta name="description" content="প্রবাসী পাত্র, পাত্রী চাই, পাত্র চাই। বাংলাদেশি বিয়ে matchmaking, matrimony Bangladesh।">
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+  :root{
+    --bg:#fdf6ee; --card:#ffffff; --ink:#33241c; --muted:#8a7466;
+    --maroon:#7c1d2e; --rose:#b23a48; --rose-soft:#f7dde1; --gold:#c79a3b; --gold-soft:#f6ead2;
+    --line:#efe0d2; --ok:#1e7d4f; --warn-bg:#fff6dd; --warn-line:#ecd28a;
+    --shadow:0 10px 30px rgba(124,29,46,.10); --radius:20px;
+  }
+  @media (prefers-color-scheme: dark){
+    :root{ --bg:#1d1417; --card:#2a1d21; --ink:#f5e9e2; --muted:#c2a99b; --line:#453038; --rose-soft:#4a2730; --gold-soft:#42351f; --warn-bg:#3a3118; --warn-line:#6b5a26; --shadow:0 10px 30px rgba(0,0,0,.35); }
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  body{margin:0;font-family:system-ui,"Noto Sans Bengali","Hind Siliguri",sans-serif;color:var(--ink);
+    background:
+      radial-gradient(420px 300px at 110% -60px, rgba(199,154,59,.28), transparent 65%),
+      radial-gradient(380px 320px at -90px 320px, rgba(178,58,72,.16), transparent 65%),
+      var(--bg);
+    background-attachment:fixed}
+  header{color:#fff;text-align:center;position:relative;overflow:hidden;border-radius:0 0 34px 34px;box-shadow:0 18px 40px rgba(124,29,46,.30)}
+  header .hero-img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center 22%}
+  header .hero-shade{position:absolute;inset:0;background:linear-gradient(180deg,rgba(60,10,20,.18) 0%,rgba(90,16,30,.30) 42%,rgba(70,12,24,.88) 100%)}
+  header .hero-in{position:relative;padding:118px 16px 20px}
+  header h1{margin:0;font-size:40px;letter-spacing:.5px;text-shadow:0 3px 18px rgba(0,0,0,.45);font-weight:900}
+  header p{margin:5px auto 0;font-size:14.5px;opacity:.97;max-width:340px;line-height:1.55;text-shadow:0 2px 10px rgba(0,0,0,.5)}
+  .trust-chips{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-top:14px}
+  .trust-chips span{background:rgba(255,255,255,.18);border:1px solid rgba(255,255,255,.45);backdrop-filter:blur(6px);border-radius:999px;padding:6px 13px;font-size:12.5px;font-weight:700;animation:floaty 3.4s ease-in-out infinite}
+  .trust-chips span:nth-child(2){animation-delay:.7s}.trust-chips span:nth-child(3){animation-delay:1.4s}
+  @keyframes floaty{0%,100%{transform:translateY(0)}50%{transform:translateY(-4px)}}
+  .heart-rain{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+  .heart-rain i{position:absolute;bottom:-30px;font-style:normal;opacity:0;animation:rise-heart 7s linear infinite}
+  @keyframes rise-heart{0%{transform:translateY(0) scale(.7) rotate(-8deg);opacity:0}12%{opacity:.85}100%{transform:translateY(-300px) scale(1.15) rotate(10deg);opacity:0}}
+  .gold-line{width:56px;height:3px;background:var(--gold);border-radius:99px;margin:10px auto 0}
+  main{max-width:520px;margin:0 auto;padding:16px 14px 104px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:26px;padding:20px;margin-bottom:14px;box-shadow:var(--shadow);animation:rise .4s cubic-bezier(.2,.9,.3,1) both}
+  @keyframes rise{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+  .warn{background:var(--warn-bg);border:1px solid var(--warn-line);border-radius:14px;padding:10px 12px;font-size:13px;margin-bottom:14px;line-height:1.55}
+  h2{margin:4px 0 10px;font-size:21px} h3{margin:16px 0 6px;font-size:16px}
+  label{display:block;font-size:13px;color:var(--muted);margin:14px 0 5px;font-weight:600}
+  input,select,textarea{width:100%;padding:13px;border:1.5px solid var(--line);border-radius:13px;font-size:16px;background:var(--card);color:var(--ink);outline:none;transition:border-color .15s}
+  input:focus,select:focus,textarea:focus{border-color:var(--rose)}
+  textarea{min-height:84px;resize:vertical}
+  .row{display:flex;gap:10px}.row>div{flex:1}
+  button{width:100%;padding:16px;border:0;border-radius:17px;background:linear-gradient(135deg,var(--maroon),var(--rose) 70%,#cf5b70);color:#fff;font-size:16.5px;font-weight:800;cursor:pointer;margin-top:16px;box-shadow:0 10px 24px rgba(124,29,46,.30);transition:transform .12s,box-shadow .12s;position:relative;overflow:hidden}
+  button::after{content:"";position:absolute;top:0;left:-80%;width:55%;height:100%;background:linear-gradient(100deg,transparent,rgba(255,255,255,.35),transparent);transform:skewX(-18deg);transition:left .5s ease}
+  button:active{transform:scale(.97)} button:active::after{left:130%}
+  button.ghost{background:transparent;color:var(--rose);border:1.5px solid var(--rose);box-shadow:none}
+  button.gold{background:linear-gradient(135deg,#a87f28,var(--gold));box-shadow:0 6px 18px rgba(199,154,59,.35)}
+  button.small{width:auto;padding:10px 16px;font-size:14px;margin-top:0}
+  .tabs{position:fixed;left:12px;right:12px;bottom:calc(10px + env(safe-area-inset-bottom));background:color-mix(in srgb,var(--card) 88%,transparent);backdrop-filter:blur(14px);border:1px solid var(--line);border-radius:24px;display:flex;z-index:20;box-shadow:0 16px 38px rgba(60,20,30,.22);padding:6px;max-width:496px;margin:0 auto}
+  .tabs button{flex:1;background:none;color:var(--muted);border-radius:18px;margin:0;padding:8px 2px 9px;font-size:12px;box-shadow:none;font-weight:700;transition:all .2s}
+  .tabs button::after{display:none}
+  .tabs button .ico{display:block;font-size:21px;margin-bottom:2px;transition:transform .2s}
+  .tabs button.active{color:#fff;background:linear-gradient(135deg,var(--maroon),var(--rose));box-shadow:0 8px 18px rgba(124,29,46,.35)}
+  .tabs button.active .ico{transform:scale(1.18) translateY(-1px)}
+  .hidden{display:none!important}
+  .err{color:#c62828;font-size:14px;margin-top:10px;line-height:1.5}
+  .ok{color:var(--ok);font-size:14px;margin-top:10px}
+  .small-note{font-size:12.5px;color:var(--muted);line-height:1.65}
+  a{color:var(--rose)}
+  ul{line-height:1.85;font-size:15px;padding-left:20px;margin:6px 0}
+  /* onboarding */
+  .progress{height:10px;background:var(--rose-soft);border-radius:99px;overflow:hidden;margin-bottom:6px;box-shadow:inset 0 1px 3px rgba(124,29,46,.18)}
+  .progress>div{height:100%;background:linear-gradient(90deg,var(--gold),var(--rose));border-radius:99px;transition:width .35s ease}
+  .step-q{font-size:25px;font-weight:900;line-height:1.35;margin:14px 0 4px;animation:rise .3s ease both}
+  .step-sub{color:var(--muted);font-size:14px;line-height:1.55;margin-bottom:8px}
+  .chips{display:flex;flex-wrap:wrap;gap:9px;margin-top:12px}
+  .chip{padding:12px 18px;border:1.5px solid var(--line);border-radius:999px;background:var(--card);font-size:15px;font-weight:600;cursor:pointer;transition:all .15s}
+  .chip.sel{background:linear-gradient(135deg,var(--maroon),var(--rose));border-color:transparent;color:#fff;box-shadow:0 8px 18px rgba(178,58,72,.35);transform:scale(1.05)}
+  .big-choice{display:flex;gap:12px;margin-top:16px}
+  .big-choice .opt{flex:1;border:2px solid var(--line);border-radius:18px;padding:22px 10px;text-align:center;cursor:pointer;background:var(--card);transition:all .15s}
+  .big-choice .opt .em{font-size:44px;display:block;margin-bottom:8px}
+  .big-choice .opt.sel{border-color:var(--rose);background:linear-gradient(160deg,var(--rose-soft),var(--gold-soft));transform:translateY(-3px);box-shadow:0 12px 24px rgba(178,58,72,.22)}
+  .meter{height:10px;background:var(--gold-soft);border-radius:99px;overflow:hidden}
+  .meter>div{height:100%;background:linear-gradient(90deg,var(--gold),var(--rose));transition:width .4s}
+  /* browse cards */
+  .stack{position:relative;min-height:520px}
+  .pcard{position:absolute;inset:0;background:var(--card);border:1px solid var(--line);border-radius:30px;overflow:hidden;box-shadow:0 24px 48px rgba(90,25,40,.22);touch-action:pan-y;user-select:none;will-change:transform}
+  .pcard.behind{transform:scale(.96) translateY(14px);opacity:.65;pointer-events:none}
+  .photo{width:100%;height:330px;object-fit:cover;background:linear-gradient(150deg,var(--rose-soft),var(--gold-soft));display:flex;align-items:center;justify-content:center;font-size:96px}
+  .pbody{padding:16px 18px}
+  .pbody h2{font-size:24px;margin:0}
+  .meta{font-size:14.5px;line-height:1.7;color:var(--ink)}
+  .badge{display:inline-block;background:var(--rose-soft);color:var(--maroon);border-radius:999px;padding:3px 11px;font-size:12px;font-weight:700;margin:6px 6px 0 0}
+  .badge.gold{background:var(--gold-soft);color:#7a5c14}
+  .badge.verified{background:#e2f2e7;color:var(--ok)}
+  .swipe-actions{display:flex;gap:14px;justify-content:center;margin-top:16px}
+  .round{width:68px;height:68px;border-radius:50%;font-size:28px;padding:0;margin:0;display:flex;align-items:center;justify-content:center}
+  .round.pass{background:var(--card);color:var(--muted);border:2px solid var(--line);box-shadow:var(--shadow)}
+  .round.like{background:linear-gradient(135deg,var(--maroon),var(--rose));color:#fff;box-shadow:0 14px 30px rgba(178,58,72,.45);animation:pulse-heart 1.8s ease-in-out infinite}
+  @keyframes pulse-heart{0%,100%{transform:scale(1)}50%{transform:scale(1.07)}}
+  .skeleton{border-radius:24px;height:520px;background:linear-gradient(100deg,var(--line) 40%,var(--rose-soft) 50%,var(--line) 60%);background-size:200% 100%;animation:shimmer 1.2s infinite}
+  @keyframes shimmer{to{background-position:-200% 0}}
+  .empty{text-align:center;padding:0 0 22px;overflow:hidden}
+  .empty .em{font-size:56px;display:block;margin-bottom:10px}
+  .empty img.art{width:100%;height:230px;object-fit:cover;object-position:center 25%;display:block;margin-bottom:16px}
+  .empty h2,.empty p{padding:0 20px}
+  .empty button{width:calc(100% - 40px)}
+  .ob-banner{width:100%;height:150px;object-fit:cover;object-position:center 28%;border-radius:20px;display:block;margin-top:12px;box-shadow:var(--shadow);animation:rise .4s ease both}
+  .stamp{position:absolute;top:26px;padding:7px 16px;border:3.5px solid;border-radius:12px;font-size:22px;font-weight:900;letter-spacing:1px;opacity:0;z-index:3;pointer-events:none;background:rgba(255,255,255,.75)}
+  .stamp.like-stamp{left:20px;color:#1e7d4f;border-color:#1e7d4f;transform:rotate(-13deg)}
+  .stamp.pass-stamp{right:20px;color:#c62828;border-color:#c62828;transform:rotate(13deg)}
+  .feat-strip{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:18px}
+  .feat{border-radius:18px;overflow:hidden;position:relative;box-shadow:var(--shadow);animation:rise .5s ease both}
+  .feat img{width:100%;height:118px;object-fit:cover;object-position:center 25%;display:block}
+  .feat span{position:absolute;left:0;right:0;bottom:0;padding:16px 8px 8px;font-size:12px;font-weight:800;color:#fff;background:linear-gradient(transparent,rgba(60,10,20,.85));text-align:center;line-height:1.35}
+  .how{display:flex;gap:10px;margin-top:16px;text-align:center}
+  .how div{flex:1;background:linear-gradient(165deg,var(--rose-soft),var(--gold-soft));border-radius:18px;padding:14px 8px}
+  .how .n{width:30px;height:30px;margin:0 auto 7px;border-radius:50%;background:linear-gradient(135deg,var(--maroon),var(--rose));color:#fff;font-weight:900;display:flex;align-items:center;justify-content:center;box-shadow:0 6px 14px rgba(178,58,72,.4)}
+  .how p{margin:0;font-size:12.5px;font-weight:700;line-height:1.45}
+  .safety-row{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px;justify-content:center}
+  .safety-row span{background:var(--gold-soft);border:1px solid var(--warn-line);border-radius:999px;padding:7px 13px;font-size:12.5px;font-weight:700}
+  .prem-hero{position:relative;border-radius:22px;overflow:hidden;margin-bottom:16px;box-shadow:var(--shadow)}
+  .prem-hero img{width:100%;height:190px;object-fit:cover;object-position:center 30%;display:block}
+  .prem-hero .cap{position:absolute;left:0;right:0;bottom:0;padding:34px 16px 13px;color:#fff;font-weight:900;font-size:19px;background:linear-gradient(transparent,rgba(60,10,20,.88))}
+  .confetti i{position:absolute;top:-24px;font-style:normal;pointer-events:none;animation:fall linear forwards;z-index:5}
+  @keyframes fall{to{transform:translateY(115vh) rotate(340deg);opacity:.15}}
+  @media (prefers-reduced-motion: reduce){*{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}
+  /* chat */
+  .chatbox{display:flex;flex-direction:column;gap:8px;max-height:46vh;overflow-y:auto;padding:6px 0}
+  .msg{max-width:80%;padding:10px 13px;border-radius:16px;font-size:15px;line-height:1.5;animation:rise .2s ease both}
+  .msg.me{align-self:flex-end;background:linear-gradient(135deg,var(--maroon),var(--rose));color:#fff;border-bottom-right-radius:5px}
+  .msg.them{align-self:flex-start;background:var(--gold-soft);border-bottom-left-radius:5px}
+  /* modal */
+  .modal{position:fixed;inset:0;background:rgba(40,16,22,.55);display:flex;align-items:center;justify-content:center;z-index:50;padding:20px}
+  .modal .box{background:var(--card);border-radius:26px;padding:30px 24px;text-align:center;max-width:400px;width:100%;animation:pop .35s cubic-bezier(.2,1.6,.4,1) both;box-shadow:var(--shadow)}
+  @keyframes pop{from{opacity:0;transform:scale(.8)}to{opacity:1;transform:scale(1)}}
+  .modal .em{font-size:64px}
+  .blurred{filter:blur(9px);pointer-events:none}
+  .price-row{display:flex;flex-direction:column;gap:12px}
+  .price-row .plan{border:1.5px solid var(--line);border-radius:22px;padding:18px;position:relative;background:var(--card)}
+  .price-row .plan.hot{border:2px solid var(--gold);background:linear-gradient(165deg,var(--gold-soft),var(--rose-soft));box-shadow:0 16px 34px rgba(199,154,59,.28)}
+  .plan .ribbon{position:absolute;top:-12px;right:16px;background:linear-gradient(135deg,#a87f28,var(--gold));color:#fff;font-size:12px;font-weight:900;padding:5px 13px;border-radius:999px;box-shadow:0 8px 16px rgba(199,154,59,.45)}
+  .ref-box{background:var(--gold-soft);border:1.5px dashed var(--gold);border-radius:16px;padding:14px;text-align:center;margin-top:12px;word-break:break-all;font-size:14px}
+</style>
+</head>
+<body>
+<header>
+  <picture>
+    <source srcset="/assets/hero-couple.webp" type="image/webp">
+    <img class="hero-img" src="/assets/hero-couple.jpg" alt="" fetchpriority="high">
+  </picture>
+  <div class="hero-shade"></div>
+  <div class="heart-rain" aria-hidden="true">
+    <i style="left:8%;animation-delay:0s;font-size:17px">💛</i>
+    <i style="left:22%;animation-delay:2.2s;font-size:13px">🤍</i>
+    <i style="left:74%;animation-delay:1.1s;font-size:15px">💛</i>
+    <i style="left:88%;animation-delay:3.4s;font-size:19px">❤️</i>
+    <i style="left:55%;animation-delay:4.6s;font-size:12px">🤍</i>
+  </div>
+  <div class="hero-in">
+    <h1>জীবনসঙ্গী</h1>
+    <p>বাংলাদেশি আর প্রবাসী পাত্র পাত্রীর বিয়ের matchmaking</p>
+    <div class="gold-line"></div>
+    <div class="trust-chips">
+      <span>✓ যাচাই করা প্রোফাইল</span><span>🛡️ নিরাপদ chat</span><span>✈️ প্রবাসী বান্ধব</span>
+    </div>
+  </div>
+</header>
+<main>
+  <div class="warn">🛡️ সতর্কতা: কেউ টাকা চাইলে দেবেন না। ফোন নম্বর শেয়ার করবেন না। সন্দেহ হলে report করুন। শুধু 18+ দের জন্য।</div>
+
+  <!-- Auth -->
+  <section id="view-auth" class="card">
+    <h2 id="auth-title">স্বাগতম 👋</h2>
+    <p class="small-note">আপনার জীবনসঙ্গী হয়তো এখানেই আছেন। শুরু করতে login করুন।</p>
+    <label>Username</label>
+    <input id="auth-username" autocomplete="username" placeholder="যেমন: rahim_92">
+    <label>Password</label>
+    <input id="auth-password" type="password" autocomplete="current-password">
+    <button id="auth-submit">Login করুন</button>
+    <button id="auth-toggle" class="ghost">নতুন account খুলুন</button>
+    <div id="auth-err" class="err"></div>
+    <p class="small-note">Telegram থেকে খুললে আলাদা login লাগবে না।</p>
+    <div class="feat-strip">
+      <div class="feat"><img src="/assets/chat-smile.webp" alt="" loading="lazy" decoding="async"><span>পছন্দের profile দেখুন</span></div>
+      <div class="feat"><img src="/assets/probashi-call.webp" alt="" loading="lazy" decoding="async"><span>প্রবাসী পাত্র পাত্রী</span></div>
+      <div class="feat"><img src="/assets/match-celebration.webp" alt="" loading="lazy" decoding="async"><span>Match হলে chat</span></div>
+    </div>
+    <div class="how">
+      <div><div class="n">১</div><p>Profile তৈরি করুন</p></div>
+      <div><div class="n">২</div><p>আগ্রহ পাঠান</p></div>
+      <div><div class="n">৩</div><p>দুজনের মিললে chat</p></div>
+    </div>
+    <div class="safety-row">
+      <span>🛡️ টাকা চাইলে report</span><span>🔒 নম্বর গোপন থাকে</span><span>✓ যাচাই করা profile</span><span>🚫 ভুয়া হলে ban</span>
+    </div>
+  </section>
+
+  <!-- Onboarding wizard -->
+  <section id="view-onboard" class="card hidden">
+    <div class="progress"><div id="ob-bar" style="width:8%"></div></div>
+    <div class="small-note" id="ob-count"></div>
+    <div id="ob-body"></div>
+    <div id="ob-err" class="err"></div>
+    <button id="ob-next">পরের ধাপ →</button>
+    <button id="ob-back" class="ghost hidden">← আগের ধাপ</button>
+    <button id="ob-skip" class="ghost hidden">এটা পরে দেব</button>
+  </section>
+
+  <!-- Browse -->
+  <section id="view-browse" class="hidden">
+    <div id="browse-status" class="small-note" style="margin-bottom:10px"></div>
+    <div id="browse-area"></div>
+    <div id="swipe-actions" class="swipe-actions hidden">
+      <button class="round pass" id="btn-pass" aria-label="বাদ দিন">✕</button>
+      <button class="round like" id="btn-like" aria-label="আগ্রহী">❤️</button>
+    </div>
+    <div id="browse-tools" class="hidden" style="text-align:center;margin-top:12px">
+      <button class="ghost small" id="btn-report">Report</button>
+      <button class="ghost small" id="btn-block">Block</button>
+    </div>
+  </section>
+
+  <!-- Matches and chat -->
+  <section id="view-matches" class="hidden">
+    <div id="matches-list"></div>
+    <div id="chat-area" class="card hidden">
+      <h3 id="chat-title"></h3>
+      <div class="warn" style="margin-bottom:10px">সম্মানজনকভাবে কথা বলুন। টাকা বা ফোন নম্বর চাইলে report করুন।</div>
+      <div id="chat-box" class="chatbox"></div>
+      <label>Message</label>
+      <input id="chat-input" maxlength="1000" placeholder="আসসালামু আলাইকুম, কেমন আছেন?">
+      <button id="chat-send">পাঠান</button>
+      <div id="chat-err" class="err"></div>
+    </div>
+  </section>
+
+  <!-- My profile -->
+  <section id="view-profile" class="hidden">
+    <div class="card">
+      <h2>আমার profile</h2>
+      <div class="small-note" id="completeness-label"></div>
+      <div class="meter" style="margin:8px 0 4px"><div id="completeness-bar" style="width:0%"></div></div>
+      <div id="my-profile-card"></div>
+      <button id="edit-profile" class="ghost">Profile ঠিক করুন</button>
+      <button id="boost-btn" class="gold">🚀 Profile boost করুন</button>
+      <div id="boost-msg"></div>
+    </div>
+    <div class="card">
+      <h2>🎁 বন্ধুকে invite করুন</h2>
+      <p class="meta">বন্ধু profile তৈরি করলেই <strong>দুজনেই 7 দিন Premium ফ্রি</strong> পাবেন।</p>
+      <div class="ref-box" id="ref-link">লোড হচ্ছে...</div>
+      <div class="small-note" id="ref-stats"></div>
+      <button id="share-btn">বন্ধুদের পাঠান</button>
+    </div>
+  </section>
+
+  <!-- Premium -->
+  <section id="view-premium" class="card hidden">
+    <h2>👑 Premium</h2>
+    <div id="premium-body"></div>
+    <div id="premium-msg"></div>
+  </section>
+
+  <p class="small-note" style="text-align:center">
+    <a href="/privacy.html">Privacy Policy</a> · <a href="/terms.html">Terms</a>
+  </p>
+</main>
+
+<nav id="tabs" class="tabs hidden">
+  <button data-view="browse" class="active"><span class="ico">💌</span>Profile</button>
+  <button data-view="matches"><span class="ico">💬</span>Match</button>
+  <button data-view="profile"><span class="ico">👤</span>আমি</button>
+  <button data-view="premium"><span class="ico">👑</span>Premium</button>
+</nav>
+
+<div id="match-modal" class="modal hidden">
+  <div class="box" style="padding:0 0 24px;overflow:hidden;position:relative">
+    <img src="/assets/match-celebration.webp" alt="" loading="lazy" decoding="async" style="width:100%;height:210px;object-fit:cover;object-position:center 30%;display:block">
+    <div class="em" style="margin-top:-34px;position:relative;text-shadow:0 4px 14px rgba(0,0,0,.35)">💞</div>
+    <h2 style="padding:0 20px">Match হয়েছে!</h2>
+    <p class="meta" id="match-text" style="padding:0 20px"></p>
+    <div style="padding:0 20px">
+    <button id="match-chat-btn">এখনই chat করুন</button>
+    <button id="match-close" class="ghost">পরে কথা বলব</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const tg = window.Telegram && window.Telegram.WebApp;
+if (tg) { tg.ready(); tg.expand(); }
+let token = localStorage.getItem('js_token') || '';
+let me = null, browseQueue = [], chatWith = null, chatTimer = null, authMode = 'login';
+const anonId = localStorage.getItem('js_anon') || (() => { const v = Math.random().toString(36).slice(2); localStorage.setItem('js_anon', v); return v; })();
+const refFromUrl = new URLSearchParams(location.search).get('ref') || '';
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, {
+    method: opts.method || 'GET',
+    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) },
+    body: opts.body ? JSON.stringify(opts.body) : undefined,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'কিছু ভুল হয়েছে');
+  return data;
+}
+function track(name, meta) {
+  fetch('/api/events', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) },
+    body: JSON.stringify({ name, meta: meta || '', anon_id: anonId }) }).catch(() => {});
+}
+function show(view) {
+  for (const v of ['auth','onboard','browse','matches','profile','premium']) {
+    $('view-' + v).classList.toggle('hidden', v !== view);
+  }
+  document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('active', b.dataset.view === view));
+  if (view === 'browse') loadBrowse();
+  if (view === 'matches') loadMatches();
+  if (view === 'profile') loadMyProfile();
+  if (view === 'premium') { track('premium_page_viewed'); loadPremium(); }
+}
+document.querySelectorAll('#tabs button').forEach((b) => b.addEventListener('click', () => show(b.dataset.view)));
+
+async function afterLogin() {
+  me = await api('/api/me');
+  $('tabs').classList.remove('hidden');
+  if (me.profile) { ob.data = { ...me.profile }; show('browse'); }
+  else startOnboarding();
+}
+
+// ---------- Auth ----------
+$('auth-toggle').addEventListener('click', () => {
+  authMode = authMode === 'login' ? 'register' : 'login';
+  if (authMode === 'register') track('signup_started');
+  $('auth-title').textContent = authMode === 'login' ? 'স্বাগতম 👋' : 'নতুন account খুলুন ✨';
+  $('auth-submit').textContent = authMode === 'login' ? 'Login করুন' : 'Account খুলুন';
+  $('auth-toggle').textContent = authMode === 'login' ? 'নতুন account খুলুন' : 'আগেই account আছে, Login করুন';
+});
+$('auth-submit').addEventListener('click', async () => {
+  $('auth-err').textContent = '';
+  try {
+    const data = await api('/api/auth/' + authMode, { method: 'POST',
+      body: { username: $('auth-username').value, password: $('auth-password').value, ref: refFromUrl } });
+    token = data.token; localStorage.setItem('js_token', token);
+    await afterLogin();
+  } catch (e) { $('auth-err').textContent = e.message; }
+});
+
+// ---------- Onboarding wizard ----------
+const DISTRICTS = ['ঢাকা','চট্টগ্রাম','খুলনা','রাজশাহী','সিলেট','বরিশাল','রংপুর','ময়মনসিংহ','কুমিল্লা','নারায়ণগঞ্জ','গাজীপুর','কক্সবাজার','অন্যান্য'];
+const COUNTRIES = ['Bangladesh','Saudi Arabia','UAE','Malaysia','Qatar','Kuwait','Oman','UK','USA','Italy','অন্যান্য'];
+const EDUCATIONS = ['SSC','HSC','ডিপ্লোমা','অনার্স','মাস্টার্স','মাদ্রাসা শিক্ষা','অন্যান্য'];
+const PROFESSIONS = ['চাকরি','ব্যবসা','প্রবাসী শ্রমিক','ডাক্তার','ইঞ্জিনিয়ার','শিক্ষক','সরকারি চাকরি','গৃহিণী','ছাত্র/ছাত্রী','অন্যান্য'];
+const ob = { step: 0, data: {} };
+const OB_STEPS = [
+  { key:'gender', q:'আপনি পাত্র না পাত্রী?', sub:'সঠিকটা বেছে নিন, পরে বদলানো যাবে না সহজে।', type:'big',
+    options:[{v:'male',em:'🤵',t:'পাত্র'},{v:'female',em:'👰',t:'পাত্রী'}] },
+  { key:'name', q:'আপনার নাম কী?', sub:'আসল নাম দিন, বিশ্বাস বাড়বে।', type:'text', ph:'যেমন: মোঃ রহিম উদ্দিন' },
+  { key:'dob', q:'জন্মতারিখ কবে?', sub:'শুধু 18 বছর বা তার বেশি বয়সীদের জন্য।', type:'date' },
+  { key:'district', q:'আপনার জেলা কোনটা?', sub:'যেখানে পরিবার থাকে।', type:'chips', options:DISTRICTS },
+  { key:'country', q:'এখন কোথায় থাকেন?', sub:'প্রবাসী হলে দেশটা বেছে নিন।', type:'chips', options:COUNTRIES },
+  { key:'city', q:'কোন শহরে থাকেন?', sub:'যেমন: মিরপুর, রিয়াদ, কুয়ালালামপুর।', type:'text', ph:'শহরের নাম', skippable:true },
+  { key:'education', q:'শিক্ষাগত যোগ্যতা?', sub:'', type:'chips', options:EDUCATIONS },
+  { key:'profession', q:'কী করেন?', sub:'পেশা বেছে নিন।', type:'chips', options:PROFESSIONS },
+  { key:'marital_status', q:'বৈবাহিক অবস্থা?', sub:'সত্যি তথ্য দিন, এতে সঠিক match পাবেন।', type:'chips',
+    options:[{v:'never_married',t:'অবিবাহিত'},{v:'divorced',t:'তালাকপ্রাপ্ত'},{v:'widowed',t:'বিধবা / বিপত্নীক'}] },
+  { key:'religious_practice', q:'ধর্মীয় অনুশীলন কেমন?', sub:'', type:'chips', options:['নিয়মিত নামাজ পড়ি','মাঝে মাঝে','ব্যক্তিগত বিষয়'], skippable:true },
+  { key:'height_cm', q:'উচ্চতা কত (cm)?', sub:'যেমন: 165', type:'number', ph:'165', skippable:true },
+  { key:'about', q:'নিজের সম্পর্কে কিছু বলুন', sub:'পরিবার, কাজ, কেমন জীবন চান। 2-3 লাইনই যথেষ্ট।', type:'textarea', skippable:true },
+  { key:'photo', q:'একটা ছবি দিন 📸', sub:'পরিষ্কার, হাসিমুখের ছবিতে match বেশি হয়। পরে দিলেও চলবে।', type:'photo', skippable:true },
+  { key:'prefs', q:'কেমন জীবনসঙ্গী চান?', sub:'পছন্দ অনুযায়ী profile দেখানো হবে।', type:'prefs' },
+  { key:'done', q:'🎉 আপনার profile তৈরি!', sub:'এখন পছন্দের profile দেখে আগ্রহ পাঠান। দুজনের আগ্রহ মিললেই chat খুলবে।', type:'done' },
+];
+function startOnboarding() { ob.step = 0; show('onboard'); renderStep(); }
+function renderStep() {
+  const s = OB_STEPS[ob.step];
+  $('ob-bar').style.width = Math.round(((ob.step + 1) / OB_STEPS.length) * 100) + '%';
+  $('ob-count').textContent = `ধাপ ${ob.step + 1} / ${OB_STEPS.length}`;
+  $('ob-err').textContent = '';
+  $('ob-back').classList.toggle('hidden', ob.step === 0);
+  $('ob-skip').classList.toggle('hidden', !s.skippable);
+  $('ob-next').textContent = s.type === 'done' ? 'Profile দেখা শুরু করুন 💌' : (ob.step === OB_STEPS.length - 2 ? 'Profile তৈরি করুন ✨' : 'পরের ধাপ →');
+  const val = ob.data[s.key] ?? '';
+  const OB_ART = ['hero-couple','chat-smile','chat-smile','probashi-call','probashi-call','chat-smile','chat-smile','probashi-call','hero-couple','hero-couple','chat-smile','chat-smile','chat-smile','probashi-call','match-celebration'];
+  let inner = `<img class="ob-banner" src="/assets/${OB_ART[ob.step] || 'hero-couple'}.webp" alt="" loading="lazy" decoding="async">`
+    + `<div class="step-q">${s.q}</div><div class="step-sub">${s.sub}</div>`;
+  if (s.type === 'big') {
+    inner += '<div class="big-choice">' + s.options.map((o) =>
+      `<div class="opt ${val === o.v ? 'sel' : ''}" data-v="${o.v}"><span class="em">${o.em}</span>${o.t}</div>`).join('') + '</div>';
+  } else if (s.type === 'chips') {
+    inner += '<div class="chips">' + s.options.map((o) => {
+      const v = typeof o === 'string' ? o : o.v, t = typeof o === 'string' ? o : o.t;
+      return `<div class="chip ${val === v ? 'sel' : ''}" data-v="${esc(v)}">${esc(t)}</div>`;
+    }).join('') + '</div>';
+  } else if (s.type === 'text') inner += `<input id="ob-input" placeholder="${s.ph || ''}" value="${esc(val)}">`;
+  else if (s.type === 'date') inner += `<input id="ob-input" type="date" value="${esc(val)}">`;
+  else if (s.type === 'number') inner += `<input id="ob-input" type="number" inputmode="numeric" placeholder="${s.ph || ''}" value="${esc(val)}">`;
+  else if (s.type === 'textarea') inner += `<textarea id="ob-input" maxlength="600" placeholder="আমি ঢাকায় থাকি, পরিবার...">${esc(val)}</textarea>`;
+  else if (s.type === 'photo') inner += `<input id="ob-photo" type="file" accept="image/jpeg,image/png,image/webp"><p class="small-note">JPG, PNG বা WebP, সর্বোচ্চ 1.5 MB।</p>`;
+  else if (s.type === 'prefs') {
+    inner += `<div class="row"><div><label>বয়স কমপক্ষে</label><input id="ob-pref-min" type="number" value="${ob.data.pref_age_min || ''}" placeholder="18"></div>
+      <div><label>বয়স সর্বোচ্চ</label><input id="ob-pref-max" type="number" value="${ob.data.pref_age_max || ''}" placeholder="40"></div></div>
+      <label>পছন্দের জেলা (খালি রাখলে সব)</label><input id="ob-pref-district" value="${esc(ob.data.pref_district || '')}" placeholder="যেমন: ঢাকা">
+      <label>পছন্দের দেশ (খালি রাখলে সব)</label><input id="ob-pref-country" value="${esc(ob.data.pref_country || '')}" placeholder="যেমন: Bangladesh">`;
+  } else if (s.type === 'done') {
+    inner += `<div class="meter"><div style="width:${completeness()}%"></div></div>
+      <p class="small-note">Profile ${completeness()}% সম্পূর্ণ। ছবি আর নিজের সম্পর্কে লিখলে match বাড়ে।</p>`;
+  }
+  $('ob-body').innerHTML = inner;
+  document.querySelectorAll('#ob-body .chip, #ob-body .opt').forEach((el) => {
+    el.addEventListener('click', () => {
+      document.querySelectorAll('#ob-body .chip, #ob-body .opt').forEach((x) => x.classList.remove('sel'));
+      el.classList.add('sel');
+      ob.data[s.key] = el.dataset.v;
+      if (s.type === 'big') setTimeout(() => $('ob-next').click(), 220);
+    });
+  });
+  track('onboarding_step', s.key);
+}
+function completeness() {
+  const fields = ['name','gender','dob','district','country','city','education','profession','marital_status','religious_practice','height_cm','about'];
+  const filled = fields.filter((f) => ob.data[f]).length;
+  return Math.round((filled / fields.length) * 100);
+}
+function collectStep() {
+  const s = OB_STEPS[ob.step];
+  if (['text','date','number','textarea'].includes(s.type)) {
+    const v = $('ob-input').value.trim();
+    if (!v && !s.skippable) throw new Error('এটা দরকার, পূরণ করুন।');
+    ob.data[s.key] = v;
+  }
+  if (s.type === 'chips' || s.type === 'big') {
+    if (!ob.data[s.key] && !s.skippable) throw new Error('একটা বেছে নিন।');
+  }
+  if (s.key === 'dob' && ob.data.dob) {
+    const age = Math.floor((Date.now() - new Date(ob.data.dob)) / (365.25 * 24 * 3600 * 1000));
+    if (age < 18) throw new Error('জীবনসঙ্গী শুধু 18 বছর বা তার বেশি বয়সীদের জন্য।');
+  }
+  if (s.type === 'prefs') {
+    ob.data.pref_age_min = $('ob-pref-min').value;
+    ob.data.pref_age_max = $('ob-pref-max').value;
+    ob.data.pref_district = $('ob-pref-district').value.trim();
+    ob.data.pref_country = $('ob-pref-country').value.trim();
+  }
+}
+$('ob-next').addEventListener('click', async () => {
+  const s = OB_STEPS[ob.step];
+  try {
+    if (s.type === 'done') { show('browse'); return; }
+    if (s.type === 'photo') {
+      const file = $('ob-photo').files[0];
+      if (file) ob.data.photo_data = await new Promise((res, rej) => {
+        const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(file);
+      });
+    } else collectStep();
+    if (ob.step === OB_STEPS.length - 2) {
+      // prefs step is last input step: save profile now
+      const d = { ...ob.data };
+      d.probashi = d.country && d.country !== 'Bangladesh' && d.country !== 'অন্যান্য';
+      await api('/api/profile', { method: 'POST', body: d });
+      me = await api('/api/me');
+    }
+    ob.step++;
+    renderStep();
+  } catch (e) { $('ob-err').textContent = e.message; }
+});
+$('ob-back').addEventListener('click', () => { if (ob.step > 0) { ob.step--; renderStep(); } });
+$('ob-skip').addEventListener('click', () => { ob.step++; renderStep(); });
+
+// ---------- Browse card stack ----------
+const maritalBn = { never_married:'অবিবাহিত', divorced:'তালাকপ্রাপ্ত', widowed:'বিধবা / বিপত্নীক' };
+function pcardHtml(p, behind) {
+  const photo = p.photo ? `<img class="photo" src="${p.photo}" alt="" loading="lazy" decoding="async">` : `<div class="photo">${p.gender === 'female' ? '👰' : '🤵'}</div>`;
+  return `<div class="pcard ${behind ? 'behind' : ''}" ${behind ? '' : 'id="top-card"'}>${behind ? '' : '<div class="stamp like-stamp" id="stamp-like">আগ্রহী ❤️</div><div class="stamp pass-stamp" id="stamp-pass">বাদ ✕</div>'}${photo}
+    <div class="pbody">
+      <h2>${esc(p.name)}, ${p.age}</h2>
+      <div>${p.probashi ? '<span class="badge">✈️ প্রবাসী</span>' : ''}${p.is_premium ? '<span class="badge gold">👑 Premium</span>' : ''}${p.is_verified ? '<span class="badge verified" title="Profile সম্পূর্ণতা, ছবি আর প্রতারণা/duplicate যাচাই pass করেছে। সরকারি পরিচয়পত্র যাচাই নয়।">✓ যাচাই করা প্রোফাইল</span>' : ''}</div>
+      <p class="meta">
+        📍 ${esc(p.district)} · এখন ${esc(p.city || '')} ${esc(p.country)}<br>
+        💼 ${esc(p.profession || 'পেশা উল্লেখ নেই')} · 🎓 ${esc(p.education || 'শিক্ষা উল্লেখ নেই')}<br>
+        ${maritalBn[p.marital_status] || ''}${p.height_cm ? ' · ' + p.height_cm + ' cm' : ''}
+        ${p.religious_practice ? '<br>🕌 ' + esc(p.religious_practice) : ''}
+        ${p.about ? '<br>' + esc(p.about) : ''}
+      </p>
+    </div></div>`;
+}
+async function loadBrowse() {
+  const area = $('browse-area');
+  area.innerHTML = '<div class="skeleton"></div>';
+  $('swipe-actions').classList.add('hidden'); $('browse-tools').classList.add('hidden');
+  try {
+    const data = await api('/api/browse');
+    browseQueue = data.profiles;
+    $('browse-status').textContent = data.remaining_today === null
+      ? '👑 Premium: সীমাহীন profile দেখুন'
+      : `আজ ফ্রি আর ${data.remaining_today}টা profile দেখা যাবে`;
+    renderStack(data);
+  } catch (e) {
+    area.innerHTML = `<div class="card empty"><span class="em">😔</span><p>${esc(e.message)}</p></div>`;
+  }
+}
+function renderStack(data) {
+  const area = $('browse-area');
+  if (!browseQueue.length) {
+    $('swipe-actions').classList.add('hidden'); $('browse-tools').classList.add('hidden');
+    area.innerHTML = data && data.limit_reached
+      ? `<div class="card empty"><img class="art" src="/assets/match-celebration.webp" alt="" loading="lazy" decoding="async"><h2>👑 আজকের ফ্রি সীমা শেষ</h2>
+         <p class="meta">Premium নিলে সীমাহীন profile, কে পছন্দ করেছে দেখা, আর chat সুবিধা পাবেন।</p>
+         <button class="gold" onclick="show('premium')">Premium দেখুন</button>
+         <button class="ghost" onclick="show('profile')">বন্ধু invite করে 7 দিন ফ্রি Premium নিন</button></div>`
+      : `<div class="card empty"><img class="art" src="/assets/chat-smile.webp" alt="" loading="lazy" decoding="async"><h2>🌸 এখন আর নতুন profile নেই</h2>
+         <p class="meta">প্রতিদিন নতুন profile আসে। বন্ধুদের invite করলে profile আরো বাড়বে।</p>
+         <button onclick="show('profile')">বন্ধুকে invite করুন</button></div>`;
+    return;
+  }
+  area.innerHTML = '<div class="stack">' +
+    (browseQueue[1] ? pcardHtml(browseQueue[1], true) : '') +
+    pcardHtml(browseQueue[0], false) + '</div>';
+  $('swipe-actions').classList.remove('hidden');
+  $('browse-tools').classList.remove('hidden');
+  attachSwipe();
+}
+function attachSwipe() {
+  const card = $('top-card'); if (!card) return;
+  let startX = null, dx = 0;
+  card.addEventListener('pointerdown', (e) => { startX = e.clientX; card.setPointerCapture(e.pointerId); });
+  card.addEventListener('pointermove', (e) => {
+    if (startX === null) return;
+    dx = e.clientX - startX;
+    card.style.transform = `translateX(${dx}px) rotate(${dx / 18}deg)`;
+    const sl = $('stamp-like'), sp = $('stamp-pass');
+    if (sl) sl.style.opacity = Math.min(1, Math.max(0, dx / 90));
+    if (sp) sp.style.opacity = Math.min(1, Math.max(0, -dx / 90));
+  });
+  card.addEventListener('pointerup', () => {
+    if (dx > 90) act('like'); else if (dx < -90) act('pass');
+    else { card.style.transition = 'transform .25s ease'; card.style.transform = '';
+      const sl = $('stamp-like'), sp = $('stamp-pass'); if (sl) sl.style.opacity = 0; if (sp) sp.style.opacity = 0; }
+    startX = null; dx = 0;
+  });
+}
+async function act(kind) {
+  const p = browseQueue[0]; if (!p) return;
+  const card = $('top-card');
+  if (card) { card.style.transition = 'transform .25s ease, opacity .25s'; card.style.transform = `translateX(${kind === 'like' ? 420 : -420}px) rotate(${kind === 'like' ? 14 : -14}deg)`; card.style.opacity = '0'; }
+  try {
+    const data = await api('/api/interest', { method: 'POST', body: { to_id: p.user_id, kind } });
+    if (data.mutual) {
+      $('match-text').textContent = `${p.name} ও আপনাকে পছন্দ করেছেন। এখন chat করে পরিচিত হোন।`;
+      $('match-modal').classList.remove('hidden');
+      confettiHearts();
+      $('match-chat-btn').onclick = () => { $('match-modal').classList.add('hidden'); show('matches'); setTimeout(() => openChat(p.user_id, p.name), 350); };
+    }
+  } catch (e) { alert(e.message); }
+  setTimeout(() => { browseQueue.shift(); if (browseQueue.length) renderStack(); else loadBrowse(); }, 260);
+}
+function confettiHearts() {
+  const modal = $('match-modal');
+  const layer = document.createElement('div');
+  layer.className = 'confetti';
+  layer.style.cssText = 'position:absolute;inset:0;overflow:hidden;pointer-events:none';
+  const glyphs = ['❤️','💛','🌸','✨','💞'];
+  for (let i = 0; i < 28; i++) {
+    const el = document.createElement('i');
+    el.textContent = glyphs[i % glyphs.length];
+    el.style.left = (Math.random() * 96) + '%';
+    el.style.fontSize = (14 + Math.random() * 20) + 'px';
+    el.style.animationDuration = (1.6 + Math.random() * 1.8) + 's';
+    el.style.animationDelay = (Math.random() * .5) + 's';
+    layer.appendChild(el);
+  }
+  modal.appendChild(layer);
+  setTimeout(() => layer.remove(), 4200);
+}
+$('btn-like').addEventListener('click', () => act('like'));
+$('btn-pass').addEventListener('click', () => act('pass'));
+$('match-close').addEventListener('click', () => $('match-modal').classList.add('hidden'));
+$('btn-report').addEventListener('click', async () => {
+  const p = browseQueue[0]; if (!p) return;
+  const reason = prompt('কেন report করছেন? সংক্ষেপে লিখুন');
+  if (!reason) return;
+  try { const d = await api('/api/report', { method: 'POST', body: { reported_id: p.user_id, reason } }); alert(d.message); }
+  catch (e) { alert(e.message); }
+});
+$('btn-block').addEventListener('click', async () => {
+  const p = browseQueue[0]; if (!p || !confirm('এই profile block করবেন?')) return;
+  try { await api('/api/block', { method: 'POST', body: { blocked_id: p.user_id } }); browseQueue.shift(); renderStack(); }
+  catch (e) { alert(e.message); }
+});
+
+// ---------- Matches and chat ----------
+async function loadMatches() {
+  const list = $('matches-list');
+  list.innerHTML = '<div class="skeleton" style="height:220px"></div>';
+  try {
+    const [m, likes] = await Promise.all([api('/api/matches'), api('/api/likes')]);
+    let html = '';
+    if (likes.premium_required && likes.count > 0) {
+      html += `<div class="card"><h2>💌 ${likes.count} জন আপনাকে পছন্দ করেছেন</h2>
+        <div class="blurred">${'<div class="photo" style="height:120px;font-size:44px;margin-bottom:8px">💌</div>'.repeat(Math.min(likes.count, 3))}</div>
+        <p class="meta">কারা পছন্দ করেছেন দেখতে Premium লাগবে।</p>
+        <button class="gold" onclick="show('premium')">Premium নিয়ে দেখুন</button></div>`;
+    }
+    if (!m.matches.length) {
+      html += `<div class="card empty"><img class="art" src="/assets/hero-couple.webp" alt="" loading="lazy" decoding="async"><h2>💞 এখনো match হয়নি</h2>
+        <p class="meta">Profile দেখে আগ্রহ পাঠান। দুজনের আগ্রহ মিললেই এখানে chat খুলবে।</p>
+        <button onclick="show('browse')">Profile দেখুন</button></div>`;
+    }
+    for (const p of m.matches) {
+      html += `<div class="card">${p.photo ? `<img class="photo" style="height:200px" src="${p.photo}" alt="">` : `<div class="photo" style="height:200px">${p.gender === 'female' ? '👰' : '🤵'}</div>`}
+        <h2 style="margin-top:12px">${esc(p.name)}, ${p.age}</h2>
+        <p class="meta">📍 ${esc(p.district)} · ${esc(p.country)}${p.probashi ? ' · ✈️ প্রবাসী' : ''}</p>
+        <button onclick="openChat(${p.user_id}, '${esc(p.name).replace(/'/g, '')}')">💬 Chat করুন</button></div>`;
+    }
+    list.innerHTML = html;
+  } catch (e) { list.innerHTML = `<div class="card"><p class="err">${esc(e.message)}</p></div>`; }
+}
+async function openChat(userId, name) {
+  chatWith = userId;
+  $('chat-area').classList.remove('hidden');
+  $('chat-title').textContent = name + ' এর সাথে chat';
+  await refreshChat();
+  clearInterval(chatTimer);
+  chatTimer = setInterval(refreshChat, 4000);
+  $('chat-area').scrollIntoView({ behavior: 'smooth' });
+}
+async function refreshChat() {
+  if (!chatWith) return;
+  try {
+    const data = await api('/api/chat?with=' + chatWith);
+    $('chat-box').innerHTML = data.messages.length
+      ? data.messages.map((m) => `<div class="msg ${m.from_id === me.user_id ? 'me' : 'them'}">${esc(m.body)}</div>`).join('')
+      : '<p class="small-note">আসসালামু আলাইকুম বলে কথা শুরু করুন। পরিবার আর নিজের সম্পর্কে সত্যি তথ্য দিন।</p>';
+    $('chat-box').scrollTop = $('chat-box').scrollHeight;
+  } catch (e) { $('chat-err').textContent = e.message; }
+}
+$('chat-send').addEventListener('click', async () => {
+  const text = $('chat-input').value.trim();
+  if (!text || !chatWith) return;
+  $('chat-err').textContent = '';
+  try {
+    await api('/api/chat', { method: 'POST', body: { to_id: chatWith, body: text } });
+    $('chat-input').value = '';
+    await refreshChat();
+  } catch (e) { $('chat-err').textContent = e.message; }
+});
+
+// ---------- My profile, referral, boost ----------
+async function loadMyProfile() {
+  try {
+    me = await api('/api/me');
+    if (me.profile) {
+      ob.data = { ...me.profile };
+      const pct = completeness();
+      $('completeness-label').textContent = `Profile ${pct}% সম্পূর্ণ` + (pct < 100 ? '। ছবি আর বিস্তারিত দিলে match বাড়ে।' : '। খুব ভালো!');
+      $('completeness-bar').style.width = pct + '%';
+      $('my-profile-card').innerHTML = pcardHtml(me.profile, false).replace('class="pcard "', 'class="pcard" style="position:static"');
+    }
+    try { const pd = await api('/api/premium'); $('boost-btn').textContent = `🚀 Profile boost করুন (${pd.boost_price_stars} Stars)`; } catch {}
+    const ref = await api('/api/referral');
+    const link = ref.invite_link.startsWith('http') ? ref.invite_link : location.origin + '/' + ref.invite_link;
+    $('ref-link').textContent = link;
+    $('ref-stats').textContent = `Invite করেছেন ${ref.invited} জন, reward পেয়েছেন ${ref.rewarded} জনের জন্য।`;
+    $('share-btn').onclick = async () => {
+      track('share_clicked');
+      const text = 'জীবনসঙ্গীতে আমার profile আছে। তুমিও profile তৈরি করো, দুজনেই 7 দিন Premium ফ্রি পাব।';
+      if (tg && tg.openTelegramLink) {
+        tg.openTelegramLink(`https://t.me/share/url?url=${encodeURIComponent(link)}&text=${encodeURIComponent(text)}`);
+      } else if (navigator.share) {
+        try { await navigator.share({ title: 'জীবনসঙ্গী', text, url: link }); } catch {}
+      } else {
+        await navigator.clipboard.writeText(link).catch(() => {});
+        alert('Link copy হয়েছে। বন্ধুদের পাঠিয়ে দিন।');
+      }
+    };
+  } catch (e) { $('my-profile-card').innerHTML = `<p class="err">${esc(e.message)}</p>`; }
+}
+$('edit-profile').addEventListener('click', () => startOnboarding());
+// ---------- Telegram Stars payment ----------
+async function buyProduct(product, msgEl) {
+  msgEl.className = ''; msgEl.textContent = '';
+  if (!tg || !tg.openInvoice) {
+    msgEl.className = 'err';
+    msgEl.textContent = 'Payment শুধু Telegram app এর ভেতরে করা যাবে। Telegram থেকে জীবনসঙ্গী bot খুলে আবার চেষ্টা করুন।';
+    return;
+  }
+  let invoice;
+  try {
+    invoice = await api('/api/payments/invoice', { method: 'POST', body: { product } });
+  } catch (e) { msgEl.className = 'err'; msgEl.textContent = e.message; return; }
+  tg.openInvoice(invoice.invoice_link, async (status) => {
+    if (status === 'paid') {
+      msgEl.className = 'ok';
+      msgEl.textContent = 'Payment হয়েছে! ধন্যবাদ। সুবিধা চালু হচ্ছে...';
+      // Webhook grants it server-side; give it a moment, then refresh.
+      setTimeout(async () => {
+        try { me = await api('/api/me'); } catch {}
+        loadPremium();
+        msgEl.className = 'ok';
+        msgEl.textContent = product === 'boost'
+          ? 'Profile Boost চালু হয়েছে। এখন আপনার profile সবার আগে দেখানো হবে।'
+          : product === 'verified'
+            ? 'Payment হয়েছে। Automation যাচাই করে badge চালু করলে, বা কিছু ঠিক করতে হলে, bot থেকে জানিয়ে দেওয়া হবে। বাতিল হলে Stars ফেরত পাবেন।'
+            : 'Premium চালু হয়েছে। এখন সীমাহীন profile দেখতে পারবেন।';
+      }, 1500);
+    } else if (status === 'cancelled') {
+      msgEl.className = '';
+      msgEl.textContent = 'Payment বাতিল করেছেন। টাকা কাটা হয়নি। চাইলে আবার চেষ্টা করুন।';
+    } else if (status === 'failed') {
+      msgEl.className = 'err';
+      msgEl.textContent = 'Payment হয়নি। Stars balance দেখে আবার চেষ্টা করুন।';
+    } else {
+      msgEl.textContent = 'Payment এর অবস্থা জানা যাচ্ছে না। একটু পর app আবার খুলে দেখুন।';
+    }
+  });
+}
+$('boost-btn').addEventListener('click', () => buyProduct('boost', $('boost-msg')));
+
+// ---------- Premium ----------
+// Rough taka sense only: a buyer pays about USD 0.02 per Star and
+// Telegram sets the exact Star price, so always say "প্রায়".
+const approxTaka = (stars) => 'প্রায় ' + Math.round(stars * 2.4 / 10) * 10 + ' টাকা';
+async function loadPremium() {
+  try {
+    const d = await api('/api/premium');
+    const btn = (product, label) =>
+      `<button class="gold" onclick="buyProduct('${product}', document.getElementById('premium-msg'))">${label}</button>`;
+    $('premium-body').innerHTML = `
+      <div class="prem-hero"><img src="/assets/match-celebration.webp" alt="" loading="lazy" decoding="async">
+        <div class="cap">👑 Premium নিলে match পাওয়া সহজ হয়</div></div>
+      <div class="price-row">
+        <div class="plan"><h3>ফ্রি</h3><ul>${d.free.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>
+        <div class="plan hot"><span class="ribbon">প্রথমবারের জন্য সেরা</span><h3>👑 Premium সাপ্তাহিক</h3>
+          <p class="meta"><strong>${d.weekly_price_stars} Stars / ${d.weekly_days} দিন</strong> (${approxTaka(d.weekly_price_stars)})</p>
+          <p class="meta">প্রথমবারের জন্য সেরা শুরু। কম খরচে Premium চেষ্টা করে দেখুন।</p>
+          <ul>${d.premium.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>
+          ${btn('premium_weekly', 'সাপ্তাহিক Premium নিন')}</div>
+        <div class="plan hot"><span class="ribbon">সবচেয়ে লাভজনক</span><h3>👑 Premium মাসিক</h3>
+          <p class="meta"><strong>${d.price_stars} Stars / ${d.premium_days} দিন</strong> (${approxTaka(d.price_stars)})</p>
+          <p class="meta">সবচেয়ে লাভজনক। দিন হিসাবে সাপ্তাহিকের চেয়ে সস্তা।</p>
+          <ul>${d.premium.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>
+          ${btn('premium', 'মাসিক Premium নিন')}</div>
+      </div>
+      ${d.is_premium ? `<p class="ok">আপনি Premium member${d.premium_until ? ', মেয়াদ ' + new Date(d.premium_until).toLocaleDateString('bn-BD') + ' পর্যন্ত' : ''}।</p>` : ''}
+      <p class="meta">🚀 Profile Boost: <strong>${d.boost_price_stars} Stars / ${d.boost_days} দিন</strong> (${approxTaka(d.boost_price_stars)}), profile সবার আগে দেখানো হবে। নিজের profile page থেকে নিন।${d.boosted_until && new Date(d.boosted_until) > new Date() ? ' Boost চালু আছে ' + new Date(d.boosted_until).toLocaleDateString('bn-BD') + ' পর্যন্ত।' : ''}</p>
+      <div class="plan"><h3>✓ যাচাই করা প্রোফাইল badge</h3>
+        <p class="meta"><strong>${d.verified_price_stars} Stars</strong> (${approxTaka(d.verified_price_stars)}), একবারের খরচ।</p>
+        <p class="meta">Payment এর পর automation নিজে যাচাই করবে: profile সম্পূর্ণ কিনা, ছবি ঠিক আছে কিনা, প্রতারণা বা অন্যের ছবি আছে কিনা। Pass করলে badge সাথে সাথে চালু হবে। কিছু বাকি থাকলে ঠিক করার তালিকা পাবেন, ঠিক করলেই badge আসবে। বাতিল হলে বা 7 দিনে ঠিক না হলে Stars ফেরত দেওয়া হবে।</p>
+        <p class="small-note">Badge মানে profile যাচাই pass করেছে। এটি জাতীয় পরিচয়পত্র বা সরকারি পরিচয় যাচাই নয়।</p>
+        ${d.is_verified ? '<p class="ok">আপনার profile যাচাই করা। ✓</p>'
+          : d.verification_status === 'pending' ? `<p class="ok">যাচাই বাকি আছে। নিচের বিষয়গুলো ঠিক করলেই automation নিজে badge দিয়ে দেবে:</p>
+            ${Array.isArray(d.verification_checklist) && d.verification_checklist.length
+              ? '<ul>' + d.verification_checklist.map((x) => `<li>${esc(x)}</li>`).join('') + '</ul>' : ''}`
+          : btn('verified', 'যাচাই করা প্রোফাইল badge নিন')}
+      </div>
+      <p class="small-note">টাকার হিসাবটা প্রায় ধারণা মাত্র। Stars এর আসল দাম Telegram ঠিক করে, দেশ আর payment মাধ্যম অনুযায়ী কমবেশি হতে পারে। বন্ধু invite করলে দুজনেই 7 দিন Premium ফ্রি।</p>
+      ${!d.stars_enabled ? '<p class="small-note">Payment এখনো চালু হয়নি। বন্ধু invite করে 7 দিন ফ্রি Premium নিতে পারেন।</p>' : ''}`;
+    const bb = $('boost-btn');
+    if (bb) bb.textContent = `🚀 Profile boost করুন (${d.boost_price_stars} Stars, ${approxTaka(d.boost_price_stars)})`;
+  } catch (e) { $('premium-body').innerHTML = `<p class="err">${esc(e.message)}</p>`; }
+}
+
+// ---------- Start ----------
+(async () => {
+  if (tg && tg.initData) {
+    try {
+      const d = await api('/api/auth/telegram', { method: 'POST', body: { initData: tg.initData } });
+      token = d.token; localStorage.setItem('js_token', token);
+      await afterLogin();
+      return;
+    } catch (e) { /* fall through */ }
+  }
+  if (token) {
+    try { await afterLogin(); return; } catch (e) { token = ''; localStorage.removeItem('js_token'); }
+  }
+  show('auth');
+})();
+</script>
+</body>
+</html>

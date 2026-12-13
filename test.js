@@ -91,7 +91,8 @@ async function starsPaymentTests() {
       AUTOMATION_ENABLED: '0', BOT_TOKEN: 'test-bot-token', STARS_ENABLED: '1',
       TELEGRAM_API_BASE: 'http://localhost:3458', WEBHOOK_SECRET: 'test-webhook-secret',
       APP_URL: 'https://jibonsongi.example.com', GROUP_CHAT_ID: '-100999888',
-      GROUP_INVITE_URL: 'https://t.me/+25Z3ZHDghc03YWRl', GROUP_REPLY_MIN_INTERVAL_MS: '60',
+      GROUP_INVITE_URL: 'https://t.me/+25Z3ZHDghc03YWRl', BOT_USERNAME: 'JibonSongiBot',
+      GROUP_REPLY_MIN_INTERVAL_MS: '60',
       TURSO_DATABASE_URL: '', TURSO_AUTH_TOKEN: '', NODE_ENV: 'test' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -455,15 +456,83 @@ async function starsPaymentTests() {
     check('referral share text includes group invite', r.data.share_text.includes('https://t.me/+25Z3ZHDghc03YWRl')
       && r.data.group_invite_url === 'https://t.me/+25Z3ZHDghc03YWRl');
 
-    // Welcome new member with app button + invite line
-    await hook(groupMsg({ fields: { new_chat_members: [{ id: 444, first_name: 'রহিম', is_bot: false }] } }));
+    // Welcome new member: join tracked, big onboarding button with source,
+    // private-chat button as second entry. Bot cannot DM first.
+    await hook(groupMsg({ fields: { new_chat_members: [
+      { id: 444, first_name: 'রহিম', username: 'rahim_group', is_bot: false }] } }));
     let welcome = sentToGroup().pop();
     check('welcome message sent to group', !!welcome && welcome.body.text.includes('স্বাগতম রহিম')
+      && welcome.body.text.includes('২ মিনিটে ফ্রি profile')
+      && welcome.body.text.includes('নম্বর গোপন')
       && welcome.body.text.includes('invite'), JSON.stringify(welcome && welcome.body));
-    const welcomeButtons = welcome.body.reply_markup.inline_keyboard[0];
-    check('welcome has app web_app button and invite button',
-      welcomeButtons.some((b) => b.web_app && b.web_app.url === 'https://jibonsongi.example.com')
-      && welcomeButtons.some((b) => b.url === 'https://t.me/+25Z3ZHDghc03YWRl'));
+    const welcomeRows = welcome.body.reply_markup.inline_keyboard;
+    check('welcome has big onboarding web_app button with group source',
+      welcomeRows[0].length === 1
+      && welcomeRows[0][0].text.includes('ফ্রি প্রোফাইল তৈরি করুন')
+      && welcomeRows[0][0].web_app
+      && welcomeRows[0][0].web_app.url === 'https://jibonsongi.example.com/?src=group_onboard',
+      JSON.stringify(welcomeRows));
+    check('welcome second row has private bot chat and invite buttons',
+      welcomeRows[1].some((b) => b.url === 'https://t.me/JibonSongiBot?start=group_onboard')
+      && welcomeRows[1].some((b) => b.url === 'https://t.me/+25Z3ZHDghc03YWRl'));
+    let joinRow = pdb.prepare('SELECT * FROM group_joins WHERE telegram_user_id = ?').get('444');
+    check('group join tracked as pending with username and source',
+      !!joinRow && joinRow.status === 'pending' && joinRow.username === 'rahim_group'
+      && joinRow.first_name === 'রহিম' && joinRow.source === 'group' && !!joinRow.joined_at,
+      JSON.stringify(joinRow));
+
+    // Group member opens app from welcome link and completes onboarding:
+    // source stored, join converted with elapsed time, private welcome sent.
+    const makeInitData = (tgId, startParam = '') => {
+      const crypto = require('crypto');
+      const params = new URLSearchParams({
+        auth_date: String(Math.floor(Date.now() / 1000)),
+        query_id: 'test-query',
+        user: JSON.stringify({ id: tgId, first_name: 'রহিম', username: 'rahim_group' }),
+      });
+      if (startParam) params.set('start_param', startParam);
+      const pairs = [...params.entries()].sort(([a], [b]) => a.localeCompare(b));
+      const checkString = pairs.map(([k, v]) => `${k}=${v}`).join('\n');
+      const secret = crypto.createHmac('sha256', 'WebAppData').update('test-bot-token').digest();
+      params.set('hash', crypto.createHmac('sha256', secret).update(checkString).digest('hex'));
+      return params.toString();
+    };
+    r = await pcall('POST', '/api/auth/telegram',
+      { initData: makeInitData(444, 'group_onboard'), src: 'group_onboard' });
+    check('group member telegram auth ok with group source',
+      r.status === 200 && r.data.source === 'group', JSON.stringify(r.data));
+    const groupUserToken = r.data.token;
+    const groupUserId = r.data.user_id;
+    r = await completeProfile(groupUserToken, { name: 'গ্রুপ রহিম', photo_data: makePhoto(21) });
+    check('group member profile completed', r.status === 200, JSON.stringify(r.data));
+    joinRow = pdb.prepare('SELECT * FROM group_joins WHERE telegram_user_id = ?').get('444');
+    check('group join marked converted with user and conversion time',
+      joinRow.status === 'converted' && joinRow.user_id === groupUserId
+      && !!joinRow.converted_at && joinRow.conversion_seconds >= 0,
+      JSON.stringify(joinRow));
+    r = await pcall('GET', '/api/me', null, groupUserToken);
+    check('source attribution stored on user and profile',
+      r.data.source === 'group' && r.data.profile.source === 'group', JSON.stringify(r.data));
+    check('private welcome sent after group onboarding',
+      tgCalls.some((c) => c.method === 'sendMessage' && String(c.body.chat_id) === '444'
+        && c.body.text.includes('profile তৈরি হয়ে গেছে')
+        && c.body.text.includes('গ্রুপে আগেই যোগ দিয়েছেন')));
+
+    // Source attribution: referral and direct stay distinct from group.
+    r = await pcall('GET', '/api/me', null, clean.token);
+    const inviterCode = r.data.referral_code;
+    r = await pcall('POST', '/api/auth/register',
+      { username: 'source_ref_m', password: 'secret1', ref: inviterCode });
+    check('referral source attribution stored', r.data.source === 'referral', JSON.stringify(r.data));
+    r = await pcall('POST', '/api/auth/register',
+      { username: 'source_direct_m', password: 'secret1' });
+    check('direct source attribution stored', r.data.source === 'direct', JSON.stringify(r.data));
+    r = await pcall('GET', '/api/admin/stats', null, null, adminH);
+    check('admin stats by source and group funnel',
+      r.data.sources.group.users >= 1 && r.data.sources.group.profiles >= 1
+      && r.data.sources.referral.users >= 1 && r.data.sources.direct.users >= 1
+      && r.data.group_funnel.joins >= 1 && r.data.group_funnel.onboarded >= 1,
+      JSON.stringify({ sources: r.data.sources, funnel: r.data.group_funnel }));
 
     // Commands answered, rate limited per group
     await sleep(90);
@@ -538,6 +607,79 @@ async function starsPaymentTests() {
     r = await pcall('POST', '/api/admin/automation/run', { job: 'daily_report' }, null, adminH);
     check('daily report includes group activity', r.data.result.stats.group_welcomes_today >= 1
       && r.data.result.stats.group_posts_today >= 2 && r.data.result.stats.group_spam_deleted_today >= 3,
+      JSON.stringify(r.data.result.stats));
+
+    // Gentle onboarding reminder: only pending >24h with @username, once
+    // per person, one batch per day, none for converted/left/no-username,
+    // and none while group marketing is toggled off.
+    await hook(groupMsg({ message_id: 40, fields: { new_chat_members: [
+      { id: 445, first_name: 'পুরনো', username: 'pending_old', is_bot: false },
+      { id: 447, first_name: 'চলে গেছেন', username: 'left_old', is_bot: false },
+      { id: 448, first_name: 'নামহীন', is_bot: false },
+      { id: 449, first_name: 'নতুন', username: 'pending_new', is_bot: false },
+    ] } }));
+    await hook(groupMsg({ message_id: 41, fields: {
+      left_chat_member: { id: 447, first_name: 'চলে গেছেন', username: 'left_old', is_bot: false } } }));
+    pdb.prepare("UPDATE group_joins SET joined_at = datetime('now', '-25 hour') WHERE telegram_user_id IN ('444','445','447','448')").run();
+    joinRow = pdb.prepare('SELECT * FROM group_joins WHERE telegram_user_id = ?').get('447');
+    check('left member tracked and excluded from pending', joinRow.status === 'left' && !!joinRow.left_at,
+      JSON.stringify(joinRow));
+
+    r = await pcall('POST', '/api/admin/automation/toggle',
+      { job: 'group_marketing', enabled: false }, null, adminH);
+    check('group marketing toggled off for reminder test', r.data.enabled === false);
+    let reminderBefore = sentToGroup().filter((c) => c.body.text.includes('@pending_old')).length;
+    r = await pcall('POST', '/api/admin/automation/run', { job: 'group_marketing' }, null, adminH);
+    check('no onboarding reminder while group marketing off',
+      r.data.result.onboarding_reminder.skipped === 'group_marketing_disabled'
+      && sentToGroup().filter((c) => c.body.text.includes('@pending_old')).length === reminderBefore,
+      JSON.stringify(r.data.result.onboarding_reminder));
+
+    r = await pcall('POST', '/api/admin/automation/toggle',
+      { job: 'group_marketing', enabled: true }, null, adminH);
+    r = await pcall('POST', '/api/admin/automation/run', { job: 'group_marketing' }, null, adminH);
+    const reminder = sentToGroup().filter((c) => c.body.text.includes('@pending_old')).pop();
+    check('onboarding reminder sent after 24h tagging pending username',
+      r.data.result.onboarding_reminder.sent === true
+      && JSON.stringify(r.data.result.onboarding_reminder.tagged) === JSON.stringify(['pending_old'])
+      && !!reminder && reminder.body.text.includes('তাড়াহুড়া নেই'),
+      JSON.stringify(r.data.result.onboarding_reminder));
+    check('reminder has onboarding button and tags nobody else',
+      reminder.body.reply_markup.inline_keyboard[0][0].web_app.url
+        === 'https://jibonsongi.example.com/?src=group_onboard'
+      && !reminder.body.text.includes('@rahim_group')
+      && !reminder.body.text.includes('@left_old')
+      && !reminder.body.text.includes('@pending_new'));
+    joinRow = pdb.prepare('SELECT * FROM group_joins WHERE telegram_user_id = ?').get('445');
+    check('reminder marked once on pending join', !!joinRow.reminded_at && joinRow.reminder_count === 1,
+      JSON.stringify(joinRow));
+
+    reminderBefore = sentToGroup().filter((c) => c.body.text.includes('@pending_old')).length;
+    r = await pcall('POST', '/api/admin/automation/run', { job: 'group_marketing' }, null, adminH);
+    check('onboarding reminder not repeated same day or same person',
+      r.data.result.onboarding_reminder.sent === false
+      && sentToGroup().filter((c) => c.body.text.includes('@pending_old')).length === reminderBefore,
+      JSON.stringify(r.data.result.onboarding_reminder));
+    joinRow = pdb.prepare('SELECT * FROM group_joins WHERE telegram_user_id = ?').get('445');
+    check('reminder count stays one', joinRow.reminder_count === 1);
+
+    // Admin funnel + daily report conversion after reminder scenario
+    r = await pcall('GET', '/api/admin/automation', null, null, adminH);
+    check('admin group funnel joins onboarded pending conversion pending list',
+      r.data.group.funnel.joins >= 5 && r.data.group.funnel.onboarded >= 1
+      && r.data.group.funnel.pending >= 3 && r.data.group.funnel.conversion_rate > 0
+      && r.data.group.pending_list.some((p) => p.username === 'pending_old')
+      && r.data.group.sources.group.profiles >= 1,
+      JSON.stringify(r.data.group.funnel));
+    r = await pcall('POST', '/api/admin/automation/run', { job: 'daily_report' }, null, adminH);
+    check('daily report includes group conversion and sources',
+      r.data.result.stats.group_joins_total >= 5
+      && r.data.result.stats.group_onboarded_total >= 1
+      && r.data.result.stats.group_pending_onboarding >= 3
+      && r.data.result.stats.group_conversion_rate > 0
+      && r.data.result.stats.source_group_users_today >= 1
+      && r.data.result.stats.source_referral_users_today >= 1
+      && r.data.result.stats.source_direct_users_today >= 1,
       JSON.stringify(r.data.result.stats));
 
     pdb.close();

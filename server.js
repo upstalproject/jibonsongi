@@ -37,6 +37,7 @@ const WEBHOOK_SECRET = process.env.WEBHOOK_SECRET || '';
 // message and the admin panel shows it for copying into env.
 const GROUP_CHAT_ID = process.env.GROUP_CHAT_ID || '';
 const GROUP_INVITE_URL = process.env.GROUP_INVITE_URL || DEFAULT_GROUP_INVITE_URL;
+const BOT_USERNAME = (process.env.BOT_USERNAME || 'JibonSongiBot').replace(/^@/, '');
 // Overridable only so tests can point at a mock Telegram API. Production
 // leaves this unset and talks to the real api.telegram.org.
 const TELEGRAM_API_BASE = (process.env.TELEGRAM_API_BASE || 'https://api.telegram.org').replace(/\/$/, '');
@@ -196,7 +197,9 @@ function initDb() {
       await addColumn('users', 'boosted_until', 'TEXT');
       await addColumn('users', 'referral_rewarded', 'INTEGER NOT NULL DEFAULT 0');
       await addColumn('users', 'is_verified', 'INTEGER NOT NULL DEFAULT 0');
+      await addColumn('users', 'source', "TEXT NOT NULL DEFAULT 'direct'");
       await addColumn('profiles', 'group_highlight_opt_in', 'INTEGER NOT NULL DEFAULT 0');
+      await addColumn('profiles', 'source', "TEXT NOT NULL DEFAULT 'direct'");
       await automation.init();
     })();
   }
@@ -291,13 +294,41 @@ async function telegramApi(method, payload) {
 
 // Send a Telegram message through the user's own bot. Returns false when
 // BOT_TOKEN is not set, so callers fall back to in-app notifications.
-async function sendTelegram(chatId, text) {
+async function sendTelegram(chatId, text, opts = {}) {
   if (!BOT_TOKEN || !chatId) return false;
+  const buttonUrl = opts.appUrl || APP_URL;
   const data = await telegramApi('sendMessage', { chat_id: chatId, text,
-    reply_markup: APP_URL ? { inline_keyboard: [[{ text: 'জীবনসঙ্গী খুলুন', web_app: { url: APP_URL } }]] } : undefined });
+    reply_markup: buttonUrl ? { inline_keyboard: [[{ text: opts.buttonText || 'জীবনসঙ্গী খুলুন', web_app: { url: buttonUrl } }]] } : undefined });
   return !!data.ok;
 }
-const group = createGroupEngine({ db, telegramApi, appUrl: APP_URL, inviteUrl: GROUP_INVITE_URL, groupChatId: GROUP_CHAT_ID });
+const group = createGroupEngine({ db, telegramApi, appUrl: APP_URL, inviteUrl: GROUP_INVITE_URL,
+  groupChatId: GROUP_CHAT_ID, botUsername: BOT_USERNAME });
+
+// First-touch source attribution: group, referral, or direct. An explicit
+// group onboarding link or a tracked group join wins for the group funnel;
+// referral credit itself is still stored separately in referred_by.
+function normalizeSource(value) {
+  const source = String(value || '').trim().toLowerCase();
+  if (source === 'group' || source === 'group_onboard' || source === 'telegram_group') return 'group';
+  if (source === 'referral' || source.startsWith('ref_')) return 'referral';
+  return 'direct';
+}
+async function resolveSource({ src, referredBy, telegramId } = {}) {
+  if (normalizeSource(src) === 'group') return 'group';
+  if (telegramId && await group.hasGroupJoin(telegramId)) return 'group';
+  if (referredBy || normalizeSource(src) === 'referral') return 'referral';
+  return 'direct';
+}
+async function updatePendingSource(user, source) {
+  if (!user || !source || source === 'direct') return user;
+  const profile = await db.get('SELECT user_id FROM profiles WHERE user_id = ?', [user.id]);
+  if (profile) return user;
+  if ((user.source || 'direct') !== source) {
+    await db.run('UPDATE users SET source = ? WHERE id = ?', [source, user.id]);
+    user.source = source;
+  }
+  return user;
+}
 const automation = createAutomation({ db, sendTelegram, ageFromDob: (dob) => ageFromDob(dob), refundPayment, group });
 
 // ---------- Helpers ----------
@@ -452,7 +483,7 @@ async function handleApi(req, res, url) {
 
   // --- Public config (group invite for the home banner) ---
   if (route === '/api/config' && method === 'GET') {
-    return send(res, 200, { group_invite_url: GROUP_INVITE_URL, app_url: APP_URL || null });
+    return send(res, 200, { group_invite_url: GROUP_INVITE_URL, app_url: APP_URL || null, bot_username: BOT_USERNAME });
   }
 
   // --- Auth: browser demo login (username + password) ---
@@ -468,11 +499,13 @@ async function handleApi(req, res, url) {
       const inviter = await db.get('SELECT id FROM users WHERE referral_code = ?', [String(body.ref).toUpperCase()]);
       if (inviter) referredBy = inviter.id;
     }
-    const info = await db.run('INSERT INTO users (username, pass_hash, referred_by) VALUES (?, ?, ?)', [username, hashPassword(password), referredBy]);
+    const source = await resolveSource({ src: body.src, referredBy });
+    const info = await db.run('INSERT INTO users (username, pass_hash, referred_by, source) VALUES (?, ?, ?, ?)',
+      [username, hashPassword(password), referredBy, source]);
     const newId = Number(info.lastInsertRowid);
     await db.run('UPDATE users SET referral_code = ? WHERE id = ?', [makeReferralCode(newId), newId]);
-    await trackEvent(newId, 'signup_completed', referredBy ? 'referral' : 'direct');
-    return send(res, 201, { token: await newSession(newId), user_id: newId });
+    await trackEvent(newId, 'signup_completed', source);
+    return send(res, 201, { token: await newSession(newId), user_id: newId, source });
   }
   if (route === '/api/auth/login' && method === 'POST') {
     const username = String(body.username || '').trim().toLowerCase();
@@ -489,21 +522,29 @@ async function handleApi(req, res, url) {
     const tgUser = validateInitData(String(body.initData || ''));
     if (!tgUser || !tgUser.id) return send(res, 401, { error: 'Telegram যাচাই ব্যর্থ।' });
     let user = await db.get('SELECT * FROM users WHERE telegram_id = ?', [String(tgUser.id)]);
+    const startParam = tgUser.__start_param || '';
+    let referredBy = null;
+    if (startParam.startsWith('ref_')) {
+      const inviter = await db.get('SELECT id FROM users WHERE referral_code = ?', [startParam.slice(4).toUpperCase()]);
+      if (inviter) referredBy = inviter.id;
+    }
+    const source = await resolveSource({
+      src: body.src || startParam,
+      referredBy,
+      telegramId: tgUser.id,
+    });
     if (!user) {
-      let referredBy = null;
-      const startParam = tgUser.__start_param || '';
-      if (startParam.startsWith('ref_')) {
-        const inviter = await db.get('SELECT id FROM users WHERE referral_code = ?', [startParam.slice(4).toUpperCase()]);
-        if (inviter) referredBy = inviter.id;
-      }
-      const info = await db.run('INSERT INTO users (telegram_id, referred_by) VALUES (?, ?)', [String(tgUser.id), referredBy]);
+      const info = await db.run('INSERT INTO users (telegram_id, referred_by, source) VALUES (?, ?, ?)',
+        [String(tgUser.id), referredBy, source]);
       const newId = Number(info.lastInsertRowid);
       await db.run('UPDATE users SET referral_code = ? WHERE id = ?', [makeReferralCode(newId), newId]);
-      await trackEvent(newId, 'signup_completed', 'telegram');
+      await trackEvent(newId, 'signup_completed', source);
       user = await db.get('SELECT * FROM users WHERE id = ?', [newId]);
+    } else {
+      user = await updatePendingSource(user, source);
     }
     if (user.banned) return send(res, 403, { error: 'আপনার account বন্ধ করা হয়েছে।' });
-    return send(res, 200, { token: await newSession(user.id), user_id: user.id });
+    return send(res, 200, { token: await newSession(user.id), user_id: user.id, source: user.source || source });
   }
 
   // --- Funnel events (anonymous allowed for signup_started) ---
@@ -543,6 +584,19 @@ async function handleApi(req, res, url) {
       for (const name of ['signup_started','signup_completed','profile_completed','first_like','first_match','premium_page_viewed','share_clicked']) {
         funnel[name] = (await db.get('SELECT COUNT(DISTINCT COALESCE(user_id, anon_id)) AS c FROM events WHERE name = ?', [name])).c;
       }
+      const sources = { group: { users: 0, profiles: 0 }, referral: { users: 0, profiles: 0 }, direct: { users: 0, profiles: 0 } };
+      const sourceRows = await db.all(`
+        SELECT COALESCE(NULLIF(u.source, ''), 'direct') AS source,
+          COUNT(*) AS users,
+          SUM(CASE WHEN p.user_id IS NOT NULL THEN 1 ELSE 0 END) AS profiles
+        FROM users u LEFT JOIN profiles p ON p.user_id = u.id
+        GROUP BY COALESCE(NULLIF(u.source, ''), 'direct')`);
+      for (const row of sourceRows) {
+        if (sources[row.source]) {
+          sources[row.source].users = row.users || 0;
+          sources[row.source].profiles = row.profiles || 0;
+        }
+      }
       return send(res, 200, {
         users: await count('SELECT COUNT(*) AS c FROM users'),
         profiles: await count('SELECT COUNT(*) AS c FROM profiles'),
@@ -551,6 +605,8 @@ async function handleApi(req, res, url) {
         messages: await count('SELECT COUNT(*) AS c FROM messages'),
         reports: await count('SELECT COUNT(*) AS c FROM reports'),
         referrals: await count('SELECT COUNT(*) AS c FROM users WHERE referred_by IS NOT NULL'),
+        sources,
+        group_funnel: await group.funnelStats(),
         funnel,
       });
     }
@@ -735,8 +791,9 @@ async function handleApi(req, res, url) {
       is_verified: !!me.is_verified,
       ...(await verificationInfo(me)),
       referral_code: me.referral_code,
+      source: me.source || 'direct',
       group_invite_url: GROUP_INVITE_URL,
-      profile: profile ? { ...publicProfile(profile), dob: profile.dob, pref_age_min: profile.pref_age_min, pref_age_max: profile.pref_age_max, pref_district: profile.pref_district, pref_country: profile.pref_country, group_highlight_opt_in: !!profile.group_highlight_opt_in } : null,
+      profile: profile ? { ...publicProfile(profile), dob: profile.dob, pref_age_min: profile.pref_age_min, pref_age_max: profile.pref_age_max, pref_district: profile.pref_district, pref_country: profile.pref_country, group_highlight_opt_in: !!profile.group_highlight_opt_in, source: profile.source || me.source || 'direct' } : null,
     });
   }
 
@@ -766,7 +823,7 @@ async function handleApi(req, res, url) {
       photoPath = body.photo_data;
     }
 
-    const existing = await db.get('SELECT photo, group_highlight_opt_in FROM profiles WHERE user_id = ?', [me.id]);
+    const existing = await db.get('SELECT photo, group_highlight_opt_in, source FROM profiles WHERE user_id = ?', [me.id]);
     const vals = {
       user_id: me.id,
       name, gender, dob, district,
@@ -789,11 +846,14 @@ async function handleApi(req, res, url) {
       group_highlight_opt_in: body.group_highlight_opt_in === undefined
         ? (existing ? existing.group_highlight_opt_in || 0 : 0)
         : (body.group_highlight_opt_in ? 1 : 0),
+      source: existing && existing.source && existing.source !== 'direct'
+        ? existing.source
+        : (me.source || normalizeSource(body.src)),
     };
     if (vals.pref_age_min && vals.pref_age_max && vals.pref_age_min > vals.pref_age_max) {
       return send(res, 400, { error: 'পছন্দের বয়সের range ঠিক করুন।' });
     }
-    const cols = ['user_id','name','gender','dob','district','country','city','probashi','profession','education','marital_status','religious_practice','height_cm','about','pref_age_min','pref_age_max','pref_district','pref_country','photo','group_highlight_opt_in'];
+    const cols = ['user_id','name','gender','dob','district','country','city','probashi','profession','education','marital_status','religious_practice','height_cm','about','pref_age_min','pref_age_max','pref_district','pref_country','photo','group_highlight_opt_in','source'];
     const updates = cols.slice(1).map((c) => `${c}=excluded.${c}`).join(', ');
     await db.run(
       `INSERT INTO profiles (${cols.join(',')},updated_at) VALUES (${cols.map(() => '?').join(',')},datetime('now'))
@@ -801,7 +861,24 @@ async function handleApi(req, res, url) {
       cols.map((c) => vals[c])
     );
     if (!existing) {
-      await trackEvent(me.id, 'profile_completed');
+      await trackEvent(me.id, 'profile_completed', vals.source);
+      // Group funnel conversion: profile completion is the onboarding
+      // finish line. Only now may the bot private-message this user,
+      // because they have opened the app/bot themselves.
+      let groupConversion = { converted: false, newly_converted: false };
+      if (me.telegram_id) {
+        groupConversion = await group.markConverted(me.telegram_id, me.id).catch((e) => {
+          console.error('group conversion marking error:', e.message);
+          return groupConversion;
+        });
+      }
+      if (me.telegram_id && (groupConversion.newly_converted || vals.source === 'group')) {
+        await sendTelegram(me.telegram_id, [
+          '🌸 অভিনন্দন! আপনার জীবনসঙ্গী profile তৈরি হয়ে গেছে।',
+          'এখন app এ পছন্দের পাত্র পাত্রীর profile দেখে আগ্রহ পাঠান। দুজনের আগ্রহ মিললেই chat খুলবে, ফোন নম্বর গোপন থাকবে।',
+          'আপনি আমাদের Telegram গ্রুপে আগেই যোগ দিয়েছেন। গ্রুপে প্রতিদিন profile highlight আর আলোচনা পাবেন, বন্ধুদের invite করলে দুজনেই 7 দিন Premium ফ্রি।',
+        ].join('\n'), { buttonText: '💌 Profile দেখা শুরু করুন' });
+      }
       // Referral reward: inviter and invitee both get 7 days premium,
       // granted once, only after the invitee completes a real profile.
       const fresh = await db.get('SELECT referred_by, referral_rewarded FROM users WHERE id = ?', [me.id]);
@@ -1185,8 +1262,14 @@ async function handleWebhook(req, res) {
     const groupResult = await group.handleUpdate(update);
     if (groupResult) return send(res, 200, { ok: true });
     if (msg && typeof msg.text === 'string' && msg.text.startsWith('/start')) {
+      const fromGroup = msg.text.includes('group_onboard');
       await sendTelegram(msg.chat.id,
-        'আসসালামু আলাইকুম। জীবনসঙ্গীতে স্বাগতম।\nবাংলাদেশি আর প্রবাসী পাত্র পাত্রীর জন্য বিয়ের matchmaking।\nনিচের button চেপে শুরু করুন।');
+        fromGroup
+          ? 'আসসালামু আলাইকুম। জীবনসঙ্গী গ্রুপ থেকে আসার জন্য ধন্যবাদ।\nনিচের button চাপলেই প্রায় ২ মিনিটে ফ্রি profile তৈরি হবে। ফোন নম্বর গোপন থাকবে।'
+          : 'আসসালামু আলাইকুম। জীবনসঙ্গীতে স্বাগতম।\nবাংলাদেশি আর প্রবাসী পাত্র পাত্রীর জন্য বিয়ের matchmaking।\nনিচের button চেপে শুরু করুন।',
+        fromGroup
+          ? { appUrl: group.appUrlWithSource('group_onboard'), buttonText: '🌸 ফ্রি প্রোফাইল তৈরি করুন' }
+          : {});
     }
   } catch (err) {
     // Answer 200 anyway so Telegram does not retry forever; the payment row

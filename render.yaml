@@ -46,6 +46,8 @@ services:
       # Telegram group marketing channel. Invite link is public; the
       # chat ID can stay empty until the bot detects it in the group
       # (admin panel shows it), then paste it here.
+      - key: BOT_USERNAME
+        value: "JibonSongiBot"
       - key: GROUP_INVITE_URL
         value: "https://t.me/+25Z3ZHDghc03YWRl"
       - key: GROUP_CHAT_ID

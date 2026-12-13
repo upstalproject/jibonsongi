@@ -548,7 +548,18 @@ function createAutomation(deps) {
       group_posts_today: await sumStars(`SELECT COUNT(*) AS s FROM group_posts WHERE status = 'sent' AND created_at > ${since}`),
       group_spam_deleted_today: await sumStars(`SELECT COUNT(*) AS s FROM group_events WHERE kind = 'spam_deleted' AND created_at > ${since}`),
       group_muted_today: await sumStars(`SELECT COUNT(*) AS s FROM group_events WHERE kind = 'user_muted' AND created_at > ${since}`),
+      group_joins_today: await sumStars(`SELECT COUNT(*) AS s FROM group_joins WHERE joined_at > ${since}`),
+      group_onboarded_today: await sumStars(`SELECT COUNT(*) AS s FROM group_joins WHERE converted_at > ${since}`),
+      group_joins_total: await sumStars('SELECT COUNT(*) AS s FROM group_joins'),
+      group_onboarded_total: await sumStars("SELECT COUNT(*) AS s FROM group_joins WHERE status = 'converted'"),
+      group_pending_onboarding: await sumStars("SELECT COUNT(*) AS s FROM group_joins WHERE status = 'pending' AND left_at IS NULL"),
+      source_group_users_today: await sumStars(`SELECT COUNT(*) AS s FROM users WHERE source = 'group' AND created_at > ${since}`),
+      source_referral_users_today: await sumStars(`SELECT COUNT(*) AS s FROM users WHERE source = 'referral' AND created_at > ${since}`),
+      source_direct_users_today: await sumStars(`SELECT COUNT(*) AS s FROM users WHERE COALESCE(NULLIF(source, ''), 'direct') = 'direct' AND created_at > ${since}`),
     };
+    stats.group_conversion_rate = stats.group_joins_total
+      ? Math.round((stats.group_onboarded_total / stats.group_joins_total) * 1000) / 10
+      : 0;
     const day = new Date().toISOString().slice(0, 10);
     const body = [
       `জীবনসঙ্গী daily report (${day})`,
@@ -563,6 +574,8 @@ function createAutomation(deps) {
       `আজকের Stars আয়: ${stats.stars_earned_today} ⭐${stats.stars_refunded_today ? `, refund: ${stats.stars_refunded_today} ⭐` : ''}`,
       `মোট Stars আয়: ${stats.stars_total_completed} ⭐`,
       `Telegram group: নতুন সদস্য welcome ${stats.group_welcomes_today}, post ${stats.group_posts_today}, spam মুছেছে ${stats.group_spam_deleted_today}, mute ${stats.group_muted_today}`,
+      `Group onboarding: আজ join ${stats.group_joins_today}, আজ profile সম্পূর্ণ ${stats.group_onboarded_today}, মোট conversion ${stats.group_onboarded_total}/${stats.group_joins_total} (${stats.group_conversion_rate}%), বাকি ${stats.group_pending_onboarding} জন`,
+      `আজকের source: group ${stats.source_group_users_today}, referral ${stats.source_referral_users_today}, direct ${stats.source_direct_users_today}`,
       `মোট user: ${stats.total_users}, profile: ${stats.total_profiles}, premium: ${stats.premium_users}`,
     ].join('\n');
     return { day, body, stats };
@@ -655,6 +668,10 @@ function createAutomation(deps) {
     if (result.sent && result.sent.length) {
       await log('group_marketing', 'posts_sent', null,
         result.sent.map((x) => x.slot).join(', ') + ' -> chat ' + result.chat_id);
+    }
+    if (result.onboarding_reminder && result.onboarding_reminder.sent) {
+      await log('group_marketing', 'onboarding_reminder_sent', null,
+        'tagged ' + result.onboarding_reminder.tagged.map((u) => '@' + u).join(', '));
     }
     return result;
   }

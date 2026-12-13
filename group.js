@@ -192,12 +192,37 @@ CREATE TABLE IF NOT EXISTS group_recent_messages (
   fingerprint TEXT NOT NULL,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+CREATE TABLE IF NOT EXISTS group_joins (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  chat_id TEXT NOT NULL,
+  telegram_user_id TEXT NOT NULL,
+  username TEXT DEFAULT '',
+  first_name TEXT DEFAULT '',
+  source TEXT NOT NULL DEFAULT 'group',
+  status TEXT NOT NULL DEFAULT 'pending',
+  user_id INTEGER,
+  joined_at TEXT NOT NULL DEFAULT (datetime('now')),
+  welcomed_at TEXT,
+  reminded_at TEXT,
+  reminder_count INTEGER NOT NULL DEFAULT 0,
+  converted_at TEXT,
+  conversion_seconds INTEGER,
+  left_at TEXT,
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE (chat_id, telegram_user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_group_joins_status_joined
+  ON group_joins (status, joined_at);
+CREATE INDEX IF NOT EXISTS idx_group_joins_telegram_user
+  ON group_joins (telegram_user_id);
 `;
 
 function createGroupEngine(deps) {
   const { db, telegramApi } = deps;
   const appUrl = deps.appUrl || '';
   const inviteUrl = deps.inviteUrl || DEFAULT_GROUP_INVITE_URL;
+  const botUsername = String(deps.botUsername || process.env.BOT_USERNAME || 'JibonSongiBot')
+    .replace(/^@/, '').replace(/[^A-Za-z0-9_]/g, '') || 'JibonSongiBot';
   const envChatId = deps.groupChatId ? String(deps.groupChatId) : '';
   const replyMinIntervalMs = Number(process.env.GROUP_REPLY_MIN_INTERVAL_MS || 20000);
   const adminCache = new Map(); // chatId:userId -> { admin, at }
@@ -245,15 +270,204 @@ function createGroupEngine(deps) {
     }
   }
 
-  function keyboard() {
+  // ---------- Group join -> app onboarding funnel ----------
+  function cleanUsername(value) {
+    return String(value || '').replace(/^@/, '').replace(/[^A-Za-z0-9_]/g, '').slice(0, 32);
+  }
+  function sqliteDate(value) {
+    if (!value) return null;
+    const d = new Date(String(value).replace(' ', 'T') + (String(value).endsWith('Z') ? '' : 'Z'));
+    return isNaN(d) ? null : d;
+  }
+  async function existingAppProfile(telegramUserId) {
+    try {
+      return await db.get(`
+        SELECT u.id AS user_id, p.user_id AS profile_user_id
+        FROM users u LEFT JOIN profiles p ON p.user_id = u.id
+        WHERE u.telegram_id = ?`, [String(telegramUserId)]);
+    } catch { return null; }
+  }
+  async function trackJoin(chatId, member) {
+    if (!member || !member.id || member.is_bot) return null;
+    const telegramUserId = String(member.id);
+    const username = cleanUsername(member.username);
+    const firstName = String(member.first_name || '').slice(0, 80);
+    const existing = await db.get(
+      'SELECT * FROM group_joins WHERE chat_id = ? AND telegram_user_id = ?',
+      [String(chatId), telegramUserId]);
+    const appUser = await existingAppProfile(telegramUserId);
+    const alreadyOnboarded = !!(appUser && appUser.profile_user_id);
+
+    if (!existing) {
+      const info = await db.run(`
+        INSERT INTO group_joins
+          (chat_id, telegram_user_id, username, first_name, source, status, user_id,
+           joined_at, converted_at, conversion_seconds, updated_at)
+        VALUES (?, ?, ?, ?, 'group', ?, ?, datetime('now'),
+                CASE WHEN ? THEN datetime('now') ELSE NULL END,
+                CASE WHEN ? THEN 0 ELSE NULL END, datetime('now'))`,
+        [String(chatId), telegramUserId, username, firstName,
+         alreadyOnboarded ? 'converted' : 'pending',
+         appUser ? appUser.user_id : null,
+         alreadyOnboarded ? 1 : 0, alreadyOnboarded ? 1 : 0]);
+      const row = await db.get('SELECT * FROM group_joins WHERE id = ?', [Number(info.lastInsertRowid)]);
+      return { ...row, is_new_join: true, should_welcome: true, already_onboarded: alreadyOnboarded };
+    }
+
+    const rejoined = !!existing.left_at;
+    const status = existing.status === 'converted' || alreadyOnboarded ? 'converted' : 'pending';
+    await db.run(`
+      UPDATE group_joins SET
+        username = CASE WHEN ? != '' THEN ? ELSE username END,
+        first_name = CASE WHEN ? != '' THEN ? ELSE first_name END,
+        status = ?,
+        user_id = COALESCE(?, user_id),
+        joined_at = CASE WHEN ? THEN datetime('now') ELSE joined_at END,
+        welcomed_at = CASE WHEN ? THEN NULL ELSE welcomed_at END,
+        reminded_at = CASE WHEN ? AND status != 'converted' THEN NULL ELSE reminded_at END,
+        reminder_count = CASE WHEN ? AND status != 'converted' THEN 0 ELSE reminder_count END,
+        converted_at = CASE
+          WHEN status = 'converted' THEN converted_at
+          WHEN ? THEN datetime('now') ELSE converted_at END,
+        conversion_seconds = CASE
+          WHEN status = 'converted' THEN conversion_seconds
+          WHEN ? THEN CAST(strftime('%s', 'now') - strftime('%s', joined_at) AS INTEGER)
+          ELSE conversion_seconds END,
+        left_at = NULL,
+        updated_at = datetime('now')
+      WHERE id = ?`,
+      [username, username, firstName, firstName, status,
+       appUser ? appUser.user_id : null,
+       rejoined ? 1 : 0, rejoined ? 1 : 0, rejoined ? 1 : 0, rejoined ? 1 : 0,
+       alreadyOnboarded ? 1 : 0, alreadyOnboarded ? 1 : 0, existing.id]);
+    const row = await db.get('SELECT * FROM group_joins WHERE id = ?', [existing.id]);
+    const welcomedRecently = row.welcomed_at
+      && Date.now() - sqliteDate(row.welcomed_at).getTime() < 10 * 60 * 1000;
+    return {
+      ...row,
+      is_new_join: rejoined,
+      should_welcome: rejoined || !welcomedRecently,
+      already_onboarded: alreadyOnboarded,
+    };
+  }
+  async function markWelcomed(joinIds) {
+    for (const id of joinIds || []) {
+      await db.run("UPDATE group_joins SET welcomed_at = datetime('now'), updated_at = datetime('now') WHERE id = ?", [id]);
+    }
+  }
+  async function markLeft(chatId, member) {
+    if (!member || !member.id) return null;
+    await db.run(`
+      UPDATE group_joins SET
+        status = CASE WHEN status = 'converted' THEN 'converted' ELSE 'left' END,
+        left_at = datetime('now'), updated_at = datetime('now')
+      WHERE chat_id = ? AND telegram_user_id = ?`,
+      [String(chatId), String(member.id)]);
+    return db.get('SELECT * FROM group_joins WHERE chat_id = ? AND telegram_user_id = ?',
+      [String(chatId), String(member.id)]);
+  }
+  async function hasGroupJoin(telegramUserId) {
+    if (!telegramUserId) return false;
+    try {
+      const row = await db.get('SELECT id FROM group_joins WHERE telegram_user_id = ? LIMIT 1',
+        [String(telegramUserId)]);
+      return !!row;
+    } catch { return false; }
+  }
+  async function markConverted(telegramUserId, userId) {
+    if (!telegramUserId) return { converted: false, newly_converted: false, joins: [] };
+    const rows = await db.all(
+      'SELECT * FROM group_joins WHERE telegram_user_id = ? ORDER BY joined_at ASC',
+      [String(telegramUserId)]).catch(() => []);
+    let newlyConverted = false;
+    for (const row of rows) {
+      if (row.status !== 'converted') newlyConverted = true;
+      await db.run(`
+        UPDATE group_joins SET status = 'converted', user_id = ?,
+          converted_at = COALESCE(converted_at, datetime('now')),
+          conversion_seconds = COALESCE(conversion_seconds,
+            CAST(strftime('%s', 'now') - strftime('%s', joined_at) AS INTEGER)),
+          updated_at = datetime('now')
+        WHERE id = ?`, [userId || row.user_id || null, row.id]);
+    }
+    const joins = rows.length
+      ? await db.all('SELECT * FROM group_joins WHERE telegram_user_id = ? ORDER BY joined_at ASC',
+          [String(telegramUserId)])
+      : [];
+    return { converted: joins.length > 0, newly_converted: newlyConverted, joins };
+  }
+  async function funnelStats() {
+    const empty = {
+      joins: 0, onboarded: 0, converted: 0, pending: 0, left: 0,
+      conversion_rate: 0, avg_conversion_seconds: null,
+      joins_today: 0, onboarded_today: 0, pending_list: [],
+    };
+    try {
+      const row = await db.get(`
+        SELECT COUNT(*) AS joins,
+          SUM(CASE WHEN status = 'converted' THEN 1 ELSE 0 END) AS onboarded,
+          SUM(CASE WHEN status = 'pending' AND left_at IS NULL THEN 1 ELSE 0 END) AS pending,
+          SUM(CASE WHEN status = 'left' OR left_at IS NOT NULL THEN 1 ELSE 0 END) AS left_count,
+          AVG(conversion_seconds) AS avg_conversion_seconds,
+          SUM(CASE WHEN joined_at > datetime('now', '-1 day') THEN 1 ELSE 0 END) AS joins_today,
+          SUM(CASE WHEN converted_at > datetime('now', '-1 day') THEN 1 ELSE 0 END) AS onboarded_today
+        FROM group_joins`);
+      const pendingList = await db.all(`
+        SELECT telegram_user_id, username, first_name, joined_at, reminded_at
+        FROM group_joins
+        WHERE status = 'pending' AND left_at IS NULL
+        ORDER BY joined_at ASC LIMIT 20`);
+      const joins = row.joins || 0;
+      const onboarded = row.onboarded || 0;
+      return {
+        joins,
+        onboarded,
+        converted: onboarded,
+        pending: row.pending || 0,
+        left: row.left_count || 0,
+        conversion_rate: joins ? Math.round((onboarded / joins) * 1000) / 10 : 0,
+        avg_conversion_seconds: row.avg_conversion_seconds === null
+          ? null : Math.round(row.avg_conversion_seconds),
+        joins_today: row.joins_today || 0,
+        onboarded_today: row.onboarded_today || 0,
+        pending_list: pendingList,
+      };
+    } catch { return empty; }
+  }
+
+  function appUrlWithSource(source = 'group') {
+    if (!appUrl) return '';
+    try {
+      const url = new URL(appUrl);
+      url.searchParams.set('src', source);
+      return url.toString();
+    } catch {
+      const joiner = appUrl.includes('?') ? '&' : '?';
+      return `${appUrl}${joiner}src=${encodeURIComponent(source)}`;
+    }
+  }
+  function keyboard(source = 'group') {
     const row = [];
-    if (appUrl) row.push({ text: '💌 জীবনসঙ্গী app খুলুন', web_app: { url: appUrl } });
+    if (appUrl) row.push({ text: '💌 জীবনসঙ্গী app খুলুন', web_app: { url: appUrlWithSource(source) } });
     if (inviteUrl) row.push({ text: '👥 বন্ধুকে গ্রুপে invite করুন', url: inviteUrl });
     return row.length ? { inline_keyboard: [row] } : undefined;
   }
+  // The welcome button is the onboarding entry point. Telegram does not
+  // let a bot DM someone who has never started the bot, so a new group
+  // member must tap this button (or the private-chat button) first.
+  function onboardingKeyboard() {
+    const rows = [];
+    if (appUrl) {
+      rows.push([{ text: '🌸 ফ্রি প্রোফাইল তৈরি করুন', web_app: { url: appUrlWithSource('group_onboard') } }]);
+    }
+    const second = [{ text: '💬 Bot এর সাথে private chat', url: `https://t.me/${botUsername}?start=group_onboard` }];
+    if (inviteUrl) second.push({ text: '👥 বন্ধুকে invite করুন', url: inviteUrl });
+    rows.push(second);
+    return { inline_keyboard: rows };
+  }
   async function sendGroupMessage(chatId, text, kind, opts = {}) {
     const data = await telegramApi('sendMessage', {
-      chat_id: chatId, text, reply_markup: keyboard(),
+      chat_id: chatId, text, reply_markup: opts.keyboard || keyboard(),
       ...(opts.replyTo ? { reply_parameters: { message_id: opts.replyTo } } : {}),
     });
     const ok = !!(data && data.ok);
@@ -355,7 +569,9 @@ function createGroupEngine(deps) {
     };
     const text = texts[command];
     if (!text) return { action: 'unknown_command', command };
-    await sendGroupMessage(chatId, text, 'command_' + command);
+    await sendGroupMessage(chatId, text, 'command_' + command, {
+      keyboard: ['start', 'app'].includes(command) ? onboardingKeyboard() : keyboard(),
+    });
     await logEvent('command', chatId, msg.from && msg.from.id, '/' + command);
     return { action: 'command', command };
   }
@@ -373,31 +589,75 @@ function createGroupEngine(deps) {
         await logEvent('bot_membership', chat.id, null, status || '');
         if (status === 'administrator' && await canReply(chat.id)) {
           await sendGroupMessage(chat.id,
-            'আসসালামু আলাইকুম। আমি জীবনসঙ্গী bot। এখন থেকে নতুন সদস্যদের স্বাগতম জানাব, spam মুছে দেব, আর প্রতিদিন profile highlight ও আলোচনার post দেব।\nসবাই app এ profile তৈরি করুন আর বন্ধুদের invite করুন।',
-            'bot_admin_welcome');
+            'আসসালামু আলাইকুম। আমি জীবনসঙ্গী bot। এখন থেকে নতুন সদস্যদের স্বাগতম জানিয়ে app এ profile তৈরির button দেব, spam মুছে দেব, আর প্রতিদিন profile highlight ও আলোচনার post দেব।\nসবাই নিচের button চেপে ফ্রি profile তৈরি করুন আর বন্ধুদের invite করুন।',
+            'bot_admin_welcome', { keyboard: onboardingKeyboard() });
         }
         return { action: 'bot_membership', status };
       }
       return null;
+    }
+    // Member status updates arrive only when chat_member is included in
+    // allowed_updates. Service messages below remain the normal path;
+    // trackJoin de-duplicates the welcome if both arrive.
+    if (update.chat_member && update.chat_member.chat
+        && ['group', 'supergroup'].includes(update.chat_member.chat.type)) {
+      const chat = update.chat_member.chat;
+      const member = update.chat_member.new_chat_member
+        && update.chat_member.new_chat_member.user;
+      const oldStatus = update.chat_member.old_chat_member
+        && update.chat_member.old_chat_member.status;
+      const newStatus = update.chat_member.new_chat_member
+        && update.chat_member.new_chat_member.status;
+      await rememberChat(chat);
+      if (member && !member.is_bot
+          && ['member', 'administrator', 'creator', 'restricted'].includes(newStatus)
+          && ['left', 'kicked'].includes(oldStatus)) {
+        const joined = await trackJoin(chat.id, member);
+        await logEvent('welcome', chat.id, member.id, member.first_name || member.username || '');
+        if (joined && joined.should_welcome) {
+          const sent = await sendGroupMessage(chat.id,
+            `🌸 স্বাগতম ${member.first_name || 'বন্ধু'}! জীবনসঙ্গী পরিবারে যোগ দেওয়ার জন্য ধন্যবাদ।\nনিচের বড় button চাপলেই প্রায় ২ মিনিটে ফ্রি profile তৈরি হবে। ফোন নম্বর গোপন থাকবে, দুজনের আগ্রহ মিললেই chat খুলবে।\nবন্ধুদেরও এই গ্রুপে invite করুন, যত বেশি সৎ পাত্র পাত্রী, তত ভালো match।`,
+            'welcome', { keyboard: onboardingKeyboard() });
+          if (sent.ok) await markWelcomed([joined.id]);
+        }
+        return { action: 'welcome', count: 1, tracked: !!joined };
+      }
+      if (member && !member.is_bot && ['left', 'kicked'].includes(newStatus)) {
+        await markLeft(chat.id, member);
+        await logEvent('member_left', chat.id, member.id, '');
+        return { action: 'member_left' };
+      }
+      return { action: 'chat_member_ignored' };
     }
     const msg = update.message || update.edited_message;
     if (!msg || !msg.chat || !['group', 'supergroup'].includes(msg.chat.type)) return null;
     const chatId = msg.chat.id;
     await rememberChat(msg.chat);
 
-    // New members: warm welcome, one message per join batch.
+    // New members: track every join, then one warm welcome per batch with
+    // a direct onboarding button. The bot cannot DM a member who has
+    // never started it, so this group button is their entry into the app.
     if (Array.isArray(msg.new_chat_members) && msg.new_chat_members.length) {
       const humans = msg.new_chat_members.filter((m) => !m.is_bot);
-      for (const m of humans) await logEvent('welcome', chatId, m.id, m.first_name || m.username || '');
-      if (humans.length) {
-        const names = humans.map((m) => m.first_name || 'বন্ধু').slice(0, 5).join(', ');
-        await sendGroupMessage(chatId,
-          `🌸 স্বাগতম ${names}! জীবনসঙ্গী পরিবারে যোগ দেওয়ার জন্য ধন্যবাদ।\nনিচের button চেপে app এ profile তৈরি করুন। দুজনের আগ্রহ মিললেই chat খুলবে, নম্বর গোপন থাকবে।\nবন্ধুদেরও এই গ্রুপে invite করুন, যত বেশি সৎ পাত্র পাত্রী, তত ভালো match।`,
-          'welcome');
+      const tracked = [];
+      for (const m of humans) {
+        tracked.push(await trackJoin(chatId, m));
+        await logEvent('welcome', chatId, m.id, m.first_name || m.username || '');
       }
-      return { action: 'welcome', count: humans.length };
+      const toWelcome = humans.filter((m, i) => tracked[i] && tracked[i].should_welcome);
+      if (toWelcome.length) {
+        const names = toWelcome.map((m) => m.first_name || 'বন্ধু').slice(0, 5).join(', ');
+        const sent = await sendGroupMessage(chatId,
+          `🌸 স্বাগতম ${names}! জীবনসঙ্গী পরিবারে যোগ দেওয়ার জন্য ধন্যবাদ।\nনিচের বড় button চাপলেই প্রায় ২ মিনিটে ফ্রি profile তৈরি হবে। ফোন নম্বর গোপন থাকবে, দুজনের আগ্রহ মিললেই chat খুলবে।\nবন্ধুদেরও এই গ্রুপে invite করুন, যত বেশি সৎ পাত্র পাত্রী, তত ভালো match।`,
+          'welcome', { keyboard: onboardingKeyboard() });
+        if (sent.ok) {
+          await markWelcomed(tracked.filter((row) => row && row.should_welcome).map((row) => row.id));
+        }
+      }
+      return { action: 'welcome', count: humans.length, tracked: tracked.filter(Boolean).length };
     }
     if (msg.left_chat_member) {
+      if (!msg.left_chat_member.is_bot) await markLeft(chatId, msg.left_chat_member);
       await logEvent('member_left', chatId, msg.left_chat_member.id, '');
       return { action: 'member_left' };
     }
@@ -430,6 +690,57 @@ function createGroupEngine(deps) {
       return { action: 'admin_kept', reasons };
     }
     return handleSpam(msg, reasons);
+  }
+
+  // One gentle group reminder batch per Dhaka day. Only pending joiners
+  // older than 24 hours with a public @username are tagged, each person
+  // at most once ever. Converted and left members are never reminded.
+  async function runOnboardingReminders({ now = new Date() } = {}) {
+    if ((await getSetting('auto_group_marketing', '1')) !== '1') {
+      return { skipped: 'group_marketing_disabled', sent: false, tagged: [] };
+    }
+    const chatId = await resolveChatId();
+    if (!chatId) return { skipped: 'no_group_chat_id', sent: false, tagged: [] };
+    const { day } = dhakaParts(now);
+    const slotKey = `${day}:onboarding_reminder`;
+    if (await slotSent(slotKey)) {
+      return { skipped: 'reminder_already_sent_today', sent: false, tagged: [] };
+    }
+    const pending = await db.all(`
+      SELECT * FROM group_joins
+      WHERE chat_id = ? AND status = 'pending' AND left_at IS NULL
+        AND reminded_at IS NULL AND reminder_count = 0
+        AND username IS NOT NULL AND username != ''
+        AND joined_at <= datetime('now', '-1 day')
+      ORDER BY joined_at ASC LIMIT 5`, [String(chatId)]).catch(() => []);
+    const taggable = pending.filter((row) => cleanUsername(row.username));
+    if (!taggable.length) return { skipped: 'no_pending_taggable', sent: false, tagged: [] };
+    const tags = taggable.map((row) => '@' + cleanUsername(row.username)).join(' ');
+    const text = [
+      `🌸 ${tags}`,
+      'আপনারা গ্রুপে যোগ দিয়েছেন, স্বাগতম। এখনো app এ profile তৈরি করা হয়নি মনে হচ্ছে।',
+      'নিচের button চাপলেই প্রায় ২ মিনিটে ফ্রি profile তৈরি হবে। ফোন নম্বর গোপন থাকবে, দুজনের আগ্রহ মিললেই chat খুলবে।',
+      'তাড়াহুড়া নেই, সময় হলে করে ফেলুন। সৎ পাত্র পাত্রী পেতে profile থাকাটাই প্রথম ধাপ।',
+    ].join('\n');
+    const result = await sendGroupMessage(chatId, text, 'onboarding_reminder', {
+      slotKey, keyboard: onboardingKeyboard(),
+    });
+    if (!result.ok) {
+      return { skipped: 'send_failed', sent: false, tagged: [], duplicate_slot: !!result.duplicate_slot };
+    }
+    for (const row of taggable) {
+      await db.run(`
+        UPDATE group_joins SET reminded_at = datetime('now'),
+          reminder_count = reminder_count + 1, updated_at = datetime('now')
+        WHERE id = ? AND status = 'pending' AND reminded_at IS NULL`, [row.id]);
+    }
+    await logEvent('onboarding_reminder', chatId, null,
+      taggable.map((row) => row.telegram_user_id).join(','));
+    return {
+      sent: true,
+      tagged: taggable.map((row) => cleanUsername(row.username)),
+      telegram_user_ids: taggable.map((row) => row.telegram_user_id),
+    };
   }
 
   // ---------- Daily marketing posts ----------
@@ -501,13 +812,37 @@ function createGroupEngine(deps) {
       await maybe('premium_soft', 'premium', (slotKey) =>
         sendGroupMessage(chatId, buildPremiumPost(), 'premium', { slotKey }));
     }
-    return { chat_id: chatId, sent };
+    // Hourly automation also checks the onboarding funnel. This has its
+    // own once-a-day slot and per-person once-ever guard, including when
+    // an admin force-runs marketing posts.
+    const onboardingReminder = await runOnboardingReminders({ now });
+    if (onboardingReminder.sent) {
+      sent.push({ slot: 'onboarding_reminder', kind: 'onboarding_reminder',
+        tagged: onboardingReminder.tagged });
+    }
+    return { chat_id: chatId, sent, onboarding_reminder: onboardingReminder };
   }
 
   async function status() {
     const count = async (sql) => { try { return (await db.get(sql)).c; } catch { return 0; } };
     const posts = await db.all('SELECT id, kind, chat_id, user_id, body, status, created_at FROM group_posts ORDER BY id DESC LIMIT 30')
       .catch(() => []);
+    const funnel = await funnelStats();
+    const sources = { group: { users: 0, profiles: 0 }, referral: { users: 0, profiles: 0 }, direct: { users: 0, profiles: 0 } };
+    try {
+      const rows = await db.all(`
+        SELECT COALESCE(NULLIF(u.source, ''), 'direct') AS source,
+          COUNT(*) AS users,
+          SUM(CASE WHEN p.user_id IS NOT NULL THEN 1 ELSE 0 END) AS profiles
+        FROM users u LEFT JOIN profiles p ON p.user_id = u.id
+        GROUP BY COALESCE(NULLIF(u.source, ''), 'direct')`);
+      for (const row of rows) {
+        if (sources[row.source]) {
+          sources[row.source].users = row.users || 0;
+          sources[row.source].profiles = row.profiles || 0;
+        }
+      }
+    } catch { /* source column migration has not run yet */ }
     return {
       invite_url: inviteUrl,
       env_chat_id: envChatId || null,
@@ -521,13 +856,22 @@ function createGroupEngine(deps) {
       muted_total: await count("SELECT COUNT(*) AS c FROM group_events WHERE kind = 'user_muted'"),
       posts_today: await count("SELECT COUNT(*) AS c FROM group_posts WHERE status = 'sent' AND created_at > datetime('now', '-1 day')"),
       highlight_opt_ins: await count('SELECT COUNT(*) AS c FROM profiles WHERE group_highlight_opt_in = 1'),
+      funnel,
+      joins: funnel.joins,
+      onboarded: funnel.onboarded,
+      conversion_rate: funnel.conversion_rate,
+      pending_onboarding: funnel.pending,
+      pending_list: funnel.pending_list,
+      sources,
       posts,
     };
   }
 
   return {
-    init, handleUpdate, runMarketing, status, resolveChatId, detectedChatId,
-    sendGroupMessage, inviteUrl,
+    init, handleUpdate, runMarketing, runOnboardingReminders, status,
+    resolveChatId, detectedChatId, sendGroupMessage, inviteUrl, botUsername,
+    trackJoin, markLeft, markConverted, hasGroupJoin, funnelStats,
+    appUrlWithSource, onboardingKeyboard,
   };
 }
 

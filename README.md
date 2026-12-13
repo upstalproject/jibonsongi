@@ -358,7 +358,8 @@ Bot এর উত্তর rate-limit করা, গ্রুপে spam কর�
    **Bot Settings**, **Group Privacy**, **Turn off**।
 4. গ্রুপে নিজে একটা message দিন। Bot chat ID ধরে ফেলবে। Admin panel
    (`/admin.html`) এর "Telegram গ্রুপ" অংশে chat ID দেখা যাবে।
-5. Render এ env বসান: `GROUP_INVITE_URL=https://t.me/+25Z3ZHDghc03YWRl`
+5. Render এ env বসান: `BOT_USERNAME=JibonSongiBot`,
+   `GROUP_INVITE_URL=https://t.me/+25Z3ZHDghc03YWRl`
    আর admin panel থেকে পাওয়া ID টা `GROUP_CHAT_ID` তে। ID না বসালেও
    bot ধরা ID দিয়েই চলবে, তবে বসিয়ে রাখা নিরাপদ।
 6. নিচের pinned post টা গ্রুপে পাঠিয়ে **pin** করে দিন। গ্রুপের
@@ -405,6 +406,33 @@ Bot এর উত্তর rate-limit করা, গ্রুপে spam কর�
 নিয়ম ভাঙলে message মুছে যাবে, বারবার ভাঙলে কিছুক্ষণ mute করা হবে।
 ```
 
+### Group join থেকে app onboarding funnel
+
+নতুন সদস্য গ্রুপে যোগ দিলেই bot তার Telegram ID, username, নাম আর
+join এর সময় `group_joins` table এ রাখে, তারপর গ্রুপে welcome message
+দেয়। Welcome এর বড় button **"🌸 ফ্রি প্রোফাইল তৈরি করুন"** app টা
+`?src=group_onboard` সহ সরাসরি onboarding এ খোলে। দ্বিতীয় সারিতে bot এর
+private chat আর বন্ধু invite করার button থাকে। Message এ বলা থাকে
+প্রায় ২ মিনিট লাগবে, ফ্রি, আর ফোন নম্বর গোপন থাকবে।
+
+সৎ সীমাবদ্ধতা: **যে user কখনো bot start করেনি, Telegram bot তাকে
+private DM পাঠাতে পারে না।** তাই group welcome button টাই onboarding এর
+প্রবেশপথ। User button চেপে app খুলে profile সম্পূর্ণ করলেই join টা
+converted হয়, কতক্ষণে convert হলো তা রাখা হয়, source হিসেবে user ও
+profile এ `group` বসে, আর তখন bot private welcome পাঠায়। Referral
+থেকে এলে source `referral`, অন্য সব ক্ষেত্রে `direct`।
+
+২৪ ঘণ্টা পরেও profile না হলে hourly automation গ্রুপে একটা নরম
+reminder দিতে পারে। শর্তগুলো কড়া: দিনে সর্বোচ্চ এক batch, এক batch এ
+সর্বোচ্চ ৫ জন, শুধু যাদের public `@username` আছে তাদের tag, একই
+মানুষকে জীবনে একবারই, converted বা গ্রুপ ছেড়ে যাওয়া কাউকে নয়, আর
+admin panel এ group marketing বন্ধ থাকলে reminder ও বন্ধ।
+
+Admin panel এর Telegram গ্রুপ অংশে group join, profile সম্পূর্ণ,
+conversion rate, বাকি সদস্যের তালিকা আর source অনুযায়ী user/profile
+দেখা যায়। Daily report এও আজকের group join, onboarding, মোট
+conversion, বাকি সংখ্যা আর group/referral/direct source আসে।
+
 ### প্রতিদিনের marketing rhythm (automation নিজে করে)
 
 | সময় (ঢাকা) | Post | বিবরণ |
@@ -413,7 +441,8 @@ Bot এর উত্তর rate-limit করা, গ্রুপে spam কর�
 | রাত ৮টার পর | আলোচনার প্রশ্ন | ৩২টা ঘূর্ণায়মান বাংলা প্রশ্ন, বিয়ে আর প্রবাসী জীবন নিয়ে, উত্তর comment এ |
 | সোমবার সকাল | সফল match এর টিপস | সপ্তাহে একটা করে ব্যবহারিক টিপস |
 | মঙ্গল ও শুক্র রাত | Premium এর নরম উল্লেখ | সপ্তাহে সর্বোচ্চ দুইবার, এর বেশি নয় |
-| নতুন সদস্য এলেই | Welcome message | App button আর বন্ধু invite করার আহ্বানসহ |
+| নতুন সদস্য এলেই | Welcome message | Join track করে বড় "ফ্রি প্রোফাইল তৈরি করুন" onboarding button, private chat আর বন্ধু invite buttonসহ |
+| Join এর ২৪ ঘণ্টা পর | Onboarding reminder | Profile বাকি থাকলে দিনে এক batch এ সর্বোচ্চ ৫ জনকে tag, একই মানুষকে একবারই |
 
 সব post এ app খোলার button আর গ্রুপ invite button থাকে। একই profile
 ৩০ দিনের মধ্যে দুইবার highlight হয় না। Admin panel এ post এর log,
@@ -451,10 +480,10 @@ welcome সংখ্যা, spam মোছা আর mute এর হিসাব
 - `db.js` database adapter: Turso HTTP API in production, local SQLite in dev
 - `render.yaml` Render Blueprint for one-click free deploy
 - `automation.js` admin automation engine (moderation, verification, quality, report, engagement, cleanup, group marketing)
-- `group.js` Telegram group automation: welcome, commands, anti-spam, daily marketing posts
+- `group.js` Telegram group automation: join tracking, onboarding welcome/reminder funnel, commands, anti-spam, daily marketing posts
 - `public/index.html` the whole Mini App frontend
 - `public/admin.html` admin automation dashboard (Bangla labels)
 - `public/privacy.html`, `public/terms.html`
 - `seed.js` fake demo profiles for local testing
-- `test.js` tests (Turso mock, integration, automation, Stars payment with mock Telegram API, BD pricing, weekly pack, verified auto-approval, auto-rejection refund, borderline checklist, 7-day expiry, manual override, Telegram group welcome/commands/spam/mute/marketing)
+- `test.js` tests (Turso mock, integration, automation, Stars payment with mock Telegram API, BD pricing, weekly pack, verified auto-approval, auto-rejection refund, borderline checklist, 7-day expiry, manual override, Telegram group welcome/onboarding funnel/conversion/reminder/source attribution/commands/spam/mute/marketing)
 - `.env.example` environment template

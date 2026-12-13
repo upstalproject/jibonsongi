@@ -40,6 +40,8 @@
   <h2>✓ যাচাই করা প্রোফাইল badge (automation সিদ্ধান্তের log)</h2>
   <p class="muted">অনুমোদন automation নিজে করে। আপনি শুধু ব্যতিক্রমে override করবেন। Badge মানে profile যাচাই pass, সরকারি পরিচয়পত্র যাচাই নয়।</p>
   <div class="card" id="verifBox"><p class="muted">লোড হচ্ছে...</p></div>
+  <h2>👥 Telegram গ্রুপ (marketing channel)</h2>
+  <div class="card" id="groupBox"><p class="muted">লোড হচ্ছে...</p></div>
   <h2>Automation অবস্থা</h2>
   <div class="card"><table id="jobsTable"></table></div>
   <h2>যাচাই বাকি flag (সন্দেহজনক profile/chat)</h2>
@@ -57,7 +59,7 @@
   <div class="card"><table id="logTable"></table></div>
 </div>
 <script>
-const JOB_NAMES = {moderation:'প্রতারণা যাচাই (moderation)', verification:'Verified badge auto-যাচাই', quality:'Profile quality ও dormant', daily_report:'Daily admin report', engagement:'User digest ও premium reminder', cleanup:'Cleanup ও rate limit'};
+const JOB_NAMES = {moderation:'প্রতারণা যাচাই (moderation)', verification:'Verified badge auto-যাচাই', quality:'Profile quality ও dormant', daily_report:'Daily admin report', engagement:'User digest ও premium reminder', cleanup:'Cleanup ও rate limit', group_marketing:'Telegram গ্রুপ marketing post'};
 let pw = sessionStorage.getItem('js_admin_pw') || '';
 async function api(method, route, body){
   const res = await fetch(route,{method,headers:{'Content-Type':'application/json','x-admin-password':pw},body:body?JSON.stringify(body):undefined});
@@ -133,10 +135,34 @@ async function verifAction(id,action){
     await loadVerifications(); await loadPayments();
   }catch(e){ alert('হয়নি: '+e.message); }
 }
+function loadGroup(d){
+  const box = document.getElementById('groupBox');
+  const g = d.group;
+  if(!g){ box.innerHTML = '<p class="muted">Group তথ্য পাওয়া যায়নি।</p>'; return; }
+  const setup = !g.active_chat_id
+    ? '<p><strong>Setup বাকি:</strong> bot নিজে গ্রুপে ঢুকতে পারে না। @JibonSongiBot কে গ্রুপে add করে admin করুন (delete messages, pin, restrict permission দিন)। তারপর গ্রুপে একটা message দিলেই bot chat ID ধরে এখানে দেখাবে।</p>'
+    : '';
+  box.innerHTML =
+    `<p>গ্রুপ invite: <a href="${esc(g.invite_url)}" target="_blank" rel="noopener">${esc(g.invite_url)}</a></p>
+     <p>Chat ID: <strong>${esc(g.active_chat_id||'এখনো ধরা পড়েনি')}</strong>
+       ${g.detected_chat_title?`(${esc(g.detected_chat_title)})`:''}
+       <span class="muted">${g.env_chat_id?'env GROUP_CHAT_ID থেকে':'bot নিজে ধরেছে, চাইলে এই ID টা Render এ GROUP_CHAT_ID env এ বসান'}</span></p>
+     ${setup}
+     <p><strong>Welcome: আজ ${g.welcome_today} জন, মোট ${g.welcome_total} জন</strong> ·
+        Post আজ: ${g.posts_today}টা · Spam মুছেছে: আজ ${g.spam_deleted_today}টা, মোট ${g.spam_deleted_total}টা ·
+        Mute মোট: ${g.muted_total} জন · Highlight অনুমতি দিয়েছেন: ${g.highlight_opt_ins} জন</p>
+     <div class="row"><button class="ghost" onclick="runJob('group_marketing')">গ্রুপে এখনই marketing post দিন</button></div>` +
+    (g.posts && g.posts.length
+      ? '<table><tr><th>সময়</th><th>ধরন</th><th>Post</th><th>অবস্থা</th></tr>' +
+        g.posts.slice(0,15).map(post=>`<tr><td>${new Date(post.created_at.replace(' ','T')+'Z').toLocaleString('bn-BD')}</td>
+          <td>${esc(post.kind)}</td><td>${esc(post.body.slice(0,140))}</td><td>${esc(post.status)}</td></tr>`).join('') + '</table>'
+      : '<p class="muted">এখনো গ্রুপে কোনো post যায়নি।</p>');
+}
 async function load(){
   loadPayments();
   loadVerifications();
   const d = await api('GET','/api/admin/automation');
+  loadGroup(d);
   const jt = document.getElementById('jobsTable');
   jt.innerHTML = '<tr><th>কাজ</th><th>চালু?</th><th>শেষ run</th><th></th></tr>' + Object.entries(d.jobs).map(([job,j])=>
     `<tr><td>${JOB_NAMES[job]||job}<br><span class="muted">প্রতি ${j.interval_hours} ঘণ্টা</span></td>

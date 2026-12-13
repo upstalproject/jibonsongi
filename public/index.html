@@ -137,6 +137,12 @@
   .price-row .plan{border:1.5px solid var(--line);border-radius:22px;padding:18px;position:relative;background:var(--card)}
   .price-row .plan.hot{border:2px solid var(--gold);background:linear-gradient(165deg,var(--gold-soft),var(--rose-soft));box-shadow:0 16px 34px rgba(199,154,59,.28)}
   .plan .ribbon{position:absolute;top:-12px;right:16px;background:linear-gradient(135deg,#a87f28,var(--gold));color:#fff;font-size:12px;font-weight:900;padding:5px 13px;border-radius:999px;box-shadow:0 8px 16px rgba(199,154,59,.45)}
+  .group-banner{display:flex;gap:12px;align-items:center;background:linear-gradient(135deg,#7a1230,#b23a48);color:#fff;border-radius:18px;padding:14px 16px;margin:0 0 14px;text-decoration:none;box-shadow:var(--shadow);cursor:pointer}
+  .group-banner .g-ico{font-size:30px;line-height:1}
+  .group-banner b{display:block;font-size:16px}
+  .group-banner span{font-size:13px;opacity:.92}
+  .group-toggle{display:flex;gap:10px;align-items:flex-start;background:var(--gold-soft);border:1px solid var(--line);border-radius:14px;padding:12px;margin-top:12px;cursor:pointer}
+  .group-toggle input{width:auto;margin-top:3px;transform:scale(1.25)}
   .ref-box{background:var(--gold-soft);border:1.5px dashed var(--gold);border-radius:16px;padding:14px;text-align:center;margin-top:12px;word-break:break-all;font-size:14px}
 </style>
 </head>
@@ -178,6 +184,9 @@
     <button id="auth-toggle" class="ghost">নতুন account খুলুন</button>
     <div id="auth-err" class="err"></div>
     <p class="small-note">Telegram থেকে খুললে আলাদা login লাগবে না।</p>
+    <a class="group-banner group-link" href="https://t.me/+25Z3ZHDghc03YWRl" target="_blank" rel="noopener">
+      <span class="g-ico">👥</span><span><b>আমাদের Telegram গ্রুপে যোগ দিন</b><span>প্রতিদিন profile highlight, আলোচনা আর টিপস। বন্ধুদেরও invite করুন।</span></span>
+    </a>
     <div class="feat-strip">
       <div class="feat"><img src="/assets/chat-smile.webp" alt="" loading="lazy" decoding="async"><span>পছন্দের profile দেখুন</span></div>
       <div class="feat"><img src="/assets/probashi-call.webp" alt="" loading="lazy" decoding="async"><span>প্রবাসী পাত্র পাত্রী</span></div>
@@ -206,6 +215,9 @@
 
   <!-- Browse -->
   <section id="view-browse" class="hidden">
+    <a class="group-banner group-link" href="https://t.me/+25Z3ZHDghc03YWRl" target="_blank" rel="noopener">
+      <span class="g-ico">👥</span><span><b>আমাদের Telegram গ্রুপে যোগ দিন</b><span>প্রতিদিন নতুন profile এর খবর আর আলোচনা গ্রুপেই পাবেন।</span></span>
+    </a>
     <div id="browse-status" class="small-note" style="margin-bottom:10px"></div>
     <div id="browse-area"></div>
     <div id="swipe-actions" class="swipe-actions hidden">
@@ -239,6 +251,12 @@
       <div class="small-note" id="completeness-label"></div>
       <div class="meter" style="margin:8px 0 4px"><div id="completeness-bar" style="width:0%"></div></div>
       <div id="my-profile-card"></div>
+      <label class="group-toggle">
+        <input type="checkbox" id="group-highlight-toggle">
+        <span><strong>Telegram গ্রুপে আমার profile highlight করুন</strong><br>
+        <span class="small-note">চালু করলে নাম আর ছবি ছাড়া শুধু বয়স, জেলা, পেশা আর কেমন সঙ্গী খুঁজছেন, এটুকু গ্রুপে দেখানো হবে। বন্ধ থাকলে কিছুই দেখানো হবে না।</span></span>
+      </label>
+      <div id="group-highlight-msg" class="small-note"></div>
       <button id="edit-profile" class="ghost">Profile ঠিক করুন</button>
       <button id="boost-btn" class="gold">🚀 Profile boost করুন</button>
       <div id="boost-msg"></div>
@@ -278,6 +296,9 @@
     <h2 style="padding:0 20px">Match হয়েছে!</h2>
     <p class="meta" id="match-text" style="padding:0 20px"></p>
     <div style="padding:0 20px">
+    <a id="match-group-invite" class="group-banner group-link hidden" href="https://t.me/+25Z3ZHDghc03YWRl" target="_blank" rel="noopener" style="margin-top:14px">
+      <span class="g-ico">👥</span><span><b>আমাদের Telegram গ্রুপে যোগ দিন</b><span>সফল match এর গল্প আর টিপস গ্রুপে পাবেন।</span></span>
+    </a>
     <button id="match-chat-btn">এখনই chat করুন</button>
     <button id="match-close" class="ghost">পরে কথা বলব</button>
     </div>
@@ -291,6 +312,19 @@ let token = localStorage.getItem('js_token') || '';
 let me = null, browseQueue = [], chatWith = null, chatTimer = null, authMode = 'login';
 const anonId = localStorage.getItem('js_anon') || (() => { const v = Math.random().toString(36).slice(2); localStorage.setItem('js_anon', v); return v; })();
 const refFromUrl = new URLSearchParams(location.search).get('ref') || '';
+let groupInviteUrl = 'https://t.me/+25Z3ZHDghc03YWRl';
+function applyGroupLinks() {
+  document.querySelectorAll('.group-link').forEach((a) => {
+    a.href = groupInviteUrl;
+    a.onclick = (e) => {
+      if (tg && tg.openTelegramLink) { e.preventDefault(); tg.openTelegramLink(groupInviteUrl); }
+    };
+  });
+}
+fetch('/api/config').then((r) => r.json()).then((c) => {
+  if (c.group_invite_url) groupInviteUrl = c.group_invite_url;
+  applyGroupLinks();
+}).catch(() => applyGroupLinks());
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
@@ -546,6 +580,11 @@ async function act(kind) {
     const data = await api('/api/interest', { method: 'POST', body: { to_id: p.user_id, kind } });
     if (data.mutual) {
       $('match-text').textContent = `${p.name} ও আপনাকে পছন্দ করেছেন। এখন chat করে পরিচিত হোন।`;
+      if (!localStorage.getItem('js_group_invite_shown')) {
+        $('match-group-invite').classList.remove('hidden');
+        localStorage.setItem('js_group_invite_shown', '1');
+        applyGroupLinks();
+      }
       $('match-modal').classList.remove('hidden');
       confettiHearts();
       $('match-chat-btn').onclick = () => { $('match-modal').classList.add('hidden'); show('matches'); setTimeout(() => openChat(p.user_id, p.name), 350); };
@@ -655,6 +694,8 @@ async function loadMyProfile() {
       $('completeness-bar').style.width = pct + '%';
       $('my-profile-card').innerHTML = pcardHtml(me.profile, false).replace('class="pcard "', 'class="pcard" style="position:static"');
     }
+    $('group-highlight-toggle').checked = !!(me.profile && me.profile.group_highlight_opt_in);
+    if (me.group_invite_url) { groupInviteUrl = me.group_invite_url; applyGroupLinks(); }
     try { const pd = await api('/api/premium'); $('boost-btn').textContent = `🚀 Profile boost করুন (${pd.boost_price_stars} Stars)`; } catch {}
     const ref = await api('/api/referral');
     const link = ref.invite_link.startsWith('http') ? ref.invite_link : location.origin + '/' + ref.invite_link;
@@ -662,7 +703,7 @@ async function loadMyProfile() {
     $('ref-stats').textContent = `Invite করেছেন ${ref.invited} জন, reward পেয়েছেন ${ref.rewarded} জনের জন্য।`;
     $('share-btn').onclick = async () => {
       track('share_clicked');
-      const text = 'জীবনসঙ্গীতে আমার profile আছে। তুমিও profile তৈরি করো, দুজনেই 7 দিন Premium ফ্রি পাব।';
+      const text = ref.share_text || ('জীবনসঙ্গীতে আমার profile আছে। তুমিও profile তৈরি করো, দুজনেই 7 দিন Premium ফ্রি পাব। আমাদের Telegram গ্রুপেও যোগ দাও: ' + (ref.group_invite_url || groupInviteUrl));
       if (tg && tg.openTelegramLink) {
         tg.openTelegramLink(`https://t.me/share/url?url=${encodeURIComponent(link)}&text=${encodeURIComponent(text)}`);
       } else if (navigator.share) {
@@ -675,6 +716,14 @@ async function loadMyProfile() {
   } catch (e) { $('my-profile-card').innerHTML = `<p class="err">${esc(e.message)}</p>`; }
 }
 $('edit-profile').addEventListener('click', () => startOnboarding());
+$('group-highlight-toggle').addEventListener('change', async (e) => {
+  const msg = $('group-highlight-msg');
+  try {
+    const d = await api('/api/profile/group-highlight', { method: 'POST', body: { opt_in: e.target.checked } });
+    msg.textContent = d.note || (d.group_highlight_opt_in ? 'গ্রুপ highlight চালু হয়েছে।' : 'গ্রুপ highlight বন্ধ হয়েছে।');
+    if (me && me.profile) me.profile.group_highlight_opt_in = d.group_highlight_opt_in;
+  } catch (err) { e.target.checked = !e.target.checked; msg.textContent = err.message; }
+});
 // ---------- Telegram Stars payment ----------
 async function buyProduct(product, msgEl) {
   msgEl.className = ''; msgEl.textContent = '';

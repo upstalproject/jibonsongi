@@ -19,7 +19,7 @@ No `npm install` needed. That keeps free hosting simple.
 ```bash
 cd ~/workspace/jibonsongi
 ADMIN_PASSWORD=choose-a-long-password node server.js
-# open http://localhost:3000
+# open http://localhost:7860
 ```
 
 Optional demo data (clearly fake profiles, local testing only):
@@ -184,6 +184,89 @@ Render deploys from a git repository, so the code needs a GitHub repo.
   keeps yours active.
 - No custom domain is needed: the free `onrender.com` URL works as the
   Telegram Mini App address.
+
+## Deploy free: Vercel Hobby (serverless) + Turso
+
+Use this if Render or Hugging Face Docker ask for a payment card. Vercel's
+free Hobby plan needs no card. The app runs as one serverless function
+(`api/index.js`, which reuses the same request handler as `server.js`);
+static files in `public/` are served by Vercel directly, and everything
+else is rewritten to the function by `vercel.json`. Data lives in Turso
+over HTTP, so the read-only serverless filesystem does not matter and
+`node:sqlite` is never loaded in production. Local, Docker and Render
+modes keep working exactly as before (`node server.js`).
+
+### Steps
+
+1. Push this project to GitHub (repo `upstalproject/jibonsongi`).
+2. Go to vercel.com, sign up with GitHub (Hobby plan, no card), then
+   Add New, Project, and import the `jibonsongi` repo.
+3. Framework Preset: **Other**. Build Command: leave empty (or override
+   with empty). Install Command: leave empty; there are no dependencies.
+   Root Directory: `./`.
+4. Add the environment variables below (Settings, Environment Variables,
+   Production), then Deploy.
+5. Open `https://your-project.vercel.app/health`. It should answer
+   `{"ok":true,"app":"jibonsongi","database":"turso","serverless":true}`.
+6. Set `APP_URL` to your Vercel URL (no trailing slash) and redeploy.
+   Then set the BotFather Menu Button URL and the webhook to the same
+   URL, as in Step 4 above. Add `BOT_TOKEN` when the rotated token is
+   ready; until then the app runs in browser demo mode.
+
+### Environment variables for Vercel
+
+| Variable | Value |
+|---|---|
+| `TURSO_DATABASE_URL` | from Turso, `libsql://...` (required on Vercel) |
+| `TURSO_AUTH_TOKEN` | from Turso (required on Vercel) |
+| `ADMIN_PASSWORD` | a long random password |
+| `WEBHOOK_SECRET` | long random secret, same as Telegram `secret_token` |
+| `CRON_SECRET` | long random secret for the cron endpoints |
+| `STARS_ENABLED` | `0` until a real Stars test purchase passes |
+| `BOT_USERNAME` | `JibonSongiBot` |
+| `GROUP_INVITE_URL` | `https://t.me/+25Z3ZHDghc03YWRl` |
+| `NODE_ENV` | `production` |
+| `APP_URL` | set after first deploy, your Vercel URL |
+| `BOT_TOKEN` | add later, after token rotation in BotFather |
+
+Never commit real values to git; paste them only into Vercel.
+
+### Automation on serverless
+
+Serverless functions have no long-running process, so the interval
+scheduler cannot run. Three triggers replace it, all idempotent through
+the existing DB lock and per-job last-run timestamps:
+
+1. **Vercel Cron (daily):** `vercel.json` schedules `/api/cron/daily` at
+   `0 14 * * *` UTC, which is 20:00 Asia/Dhaka, the evening group post
+   slot. Hobby allows one cron run per day and Vercel may start it any
+   time within that hour. Vercel automatically sends
+   `Authorization: Bearer <CRON_SECRET>` when `CRON_SECRET` is set.
+   The endpoint runs every due job (daily report, quality, engagement,
+   plus the group marketing check).
+2. **External hourly cron (free):** create a free job at cron-job.org
+   hitting `https://your-project.vercel.app/api/cron/hourly` every hour
+   with header `Authorization: Bearer <CRON_SECRET>` (or
+   `x-cron-secret: <CRON_SECRET>`). This covers the hourly jobs
+   (moderation, verification re-checks, cleanup, group slots including
+   the 09:00 Dhaka morning highlight).
+3. **Opportunistic:** on normal app requests, if the hourly jobs are
+   overdue, the function kicks them off in the background without
+   blocking the response. This is a bonus only; the platform may freeze
+   the function after responding, so keep the cron triggers as the
+   reliable path.
+
+Cron endpoints reject requests without the secret with `401`.
+
+### Hobby limits, honestly
+
+- One cron run per day, function duration capped (60s configured here),
+  monthly bandwidth and invocation limits on the free plan. Enough to
+  launch and test with real users; move to a paid plan or a small server
+  when traffic grows.
+- Cold starts: the first request after idle can take a few seconds.
+- The Mini App URL is the free `*.vercel.app` domain; no custom domain
+  is required.
 
 ## বাংলা ধাপ (সহজ করে)
 

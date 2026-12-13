@@ -15,7 +15,9 @@ const { createAutomation } = require('./automation');
 const { createGroupEngine, DEFAULT_GROUP_INVITE_URL } = require('./group');
 
 // ---------- Config (all from environment, nothing hardcoded) ----------
-const PORT = Number(process.env.PORT || 3000);
+// Hosting providers set PORT (Render, Hugging Face Spaces). Default 7860
+// matches the Hugging Face Spaces Docker convention.
+const PORT = Number(process.env.PORT || 7860);
 const BOT_TOKEN = process.env.BOT_TOKEN || '';          // Telegram bot token from BotFather
 const APP_URL = process.env.APP_URL || '';              // Public HTTPS URL of this app
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || '';// Admin panel password
@@ -32,6 +34,15 @@ const PREMIUM_DAYS = Number(process.env.PREMIUM_DAYS || 30);
 const PREMIUM_WEEKLY_DAYS = Number(process.env.PREMIUM_WEEKLY_DAYS || 7);
 const BOOST_DAYS = Number(process.env.BOOST_DAYS || 7);
 const WEBHOOK_SECRET = process.env.WEBHOOK_SECRET || '';
+// Secret for cron endpoints (/api/cron/daily, /api/cron/hourly). Vercel Cron
+// sends it as "Authorization: Bearer <CRON_SECRET>"; external free cron
+// services (cron-job.org) can send the same header or x-cron-secret.
+// Falls back to WEBHOOK_SECRET so one secret can cover both.
+const CRON_SECRET = process.env.CRON_SECRET || WEBHOOK_SECRET;
+// Serverless hosts (Vercel) have no long-running process, so setInterval
+// automation never fires there. Detect them to switch automation to
+// opportunistic (on-request) + cron-endpoint mode.
+const IS_SERVERLESS = !!(process.env.VERCEL || process.env.SERVERLESS === '1');
 // Telegram group: main organic marketing channel. GROUP_CHAT_ID can stay
 // empty at first; the bot detects and stores it from the first group
 // message and the admin panel shows it for copying into env.
@@ -73,7 +84,10 @@ const FREE_VIEWS_PER_DAY = 5;
 // Production must never run without an admin password.
 if (NODE_ENV === 'production' && !ADMIN_PASSWORD) {
   console.error('ADMIN_PASSWORD set করা নেই। Production এ admin password বাধ্যতামূলক। Hosting এর environment variables এ ADMIN_PASSWORD যোগ করে আবার deploy করুন।');
-  process.exit(1);
+  // A long-running server refuses to start; a serverless function must not
+  // process.exit on import (it would kill every invocation). Admin
+  // endpoints already return 501 while ADMIN_PASSWORD is unset.
+  if (require.main === module) process.exit(1);
 }
 
 // ---------- Database ----------
@@ -1305,19 +1319,86 @@ function serveStatic(req, res, url) {
   });
 }
 
-const server = http.createServer(async (req, res) => {
+// ---------- Cron endpoints (serverless automation) ----------
+// Vercel Hobby allows one cron run per day, so vercel.json schedules
+// /api/cron/daily once daily. For hourly jobs, point a free external cron
+// (cron-job.org) at /api/cron/hourly with the secret header. Both are
+// idempotent: automation.runDueJobs respects per-job last-run timestamps
+// and the DB lock, so overlapping calls cannot double-run a job.
+function cronAuthorized(req) {
+  if (!CRON_SECRET) return false;
+  const auth = req.headers.authorization || '';
+  if (auth === 'Bearer ' + CRON_SECRET) return true;
+  if (req.headers['x-cron-secret'] === CRON_SECRET) return true;
+  return false;
+}
+async function handleCron(req, res, url) {
+  if (!cronAuthorized(req)) return send(res, 401, { error: 'unauthorized' });
+  const daily = url.pathname === '/api/cron/daily';
+  const results = await automation.runDueJobs();
+  if (daily && !results.some((r) => r.job === 'group_marketing')) {
+    // The daily cron is timed for a group-marketing slot (see vercel.json);
+    // run that check even if the hourly interval has not elapsed. Slot and
+    // once-per-day guards inside group.js prevent duplicate posts.
+    results.push(await automation.runJob('group_marketing'));
+  }
+  return send(res, 200, {
+    ok: true,
+    mode: daily ? 'daily' : 'hourly',
+    ran: results.map((r) => ({ job: r.job, ok: !!r.ok, skipped: r.skipped || null })),
+  });
+}
+
+// Opportunistic automation for serverless: intervals do not persist, so on
+// incoming requests check (at most every 5 minutes per instance) whether
+// the hourly jobs are overdue and kick them off without blocking the
+// response. The DB lock + last-run timestamps keep this idempotent across
+// concurrent instances. Note: a serverless platform may freeze the
+// function after the response, so this is a bonus; the cron endpoints
+// above are the reliable trigger.
+let lastOpportunisticCheck = 0;
+let opportunisticRunning = false;
+function maybeTriggerAutomation() {
+  if (!IS_SERVERLESS && process.env.AUTOMATION_OPPORTUNISTIC !== '1') return null;
+  if (process.env.AUTOMATION_ENABLED === '0') return null;
+  const now = Date.now();
+  if (opportunisticRunning || now - lastOpportunisticCheck < 5 * 60 * 1000) return null;
+  lastOpportunisticCheck = now;
+  opportunisticRunning = true;
+  const p = (async () => {
+    await initDb();
+    const last = await automation.getSetting('auto_last_run_moderation', '');
+    if (last && now - new Date(last).getTime() < 60 * 60 * 1000) return { skipped: 'not_due' };
+    return automation.runDueJobs();
+  })()
+    .catch((e) => { console.error('opportunistic automation error:', e.message); return null; })
+    .finally(() => { opportunisticRunning = false; });
+  return p;
+}
+
+// Single request handler shared by the long-running server (local, Docker,
+// Render) and the serverless entry (api/index.js on Vercel).
+async function handleRequest(req, res) {
   const url = new URL(req.url, 'http://localhost');
   try {
     await initDb();
+    if (url.pathname === '/api/cron/daily' || url.pathname === '/api/cron/hourly') {
+      return await handleCron(req, res, url);
+    }
+    // Fire-and-forget; never blocks the response. Cron paths skip this
+    // because they already run the due jobs synchronously.
+    maybeTriggerAutomation();
     if (url.pathname.startsWith('/api/')) return await handleApi(req, res, url);
     if (url.pathname === '/webhook' && req.method === 'POST') return await handleWebhook(req, res);
-    if (url.pathname === '/health') return send(res, 200, { ok: true, app: 'jibonsongi', database: db.kind });
+    if (url.pathname === '/health') return send(res, 200, { ok: true, app: 'jibonsongi', database: db.kind, serverless: IS_SERVERLESS });
     return serveStatic(req, res, url);
   } catch (err) {
     console.error(err);
     return send(res, 500, { error: 'Server error' });
   }
-});
+}
+
+const server = http.createServer(handleRequest);
 
 if (require.main === module) {
   initDb().then(() => server.listen(PORT, () => {
@@ -1328,4 +1409,4 @@ if (require.main === module) {
     console.log('Admin automation: scheduler চালু (moderation/verification/cleanup প্রতি ঘণ্টা, বাকি প্রতিদিন)');
   })).catch((err) => { console.error('Database init ব্যর্থ:', err.message); process.exit(1); });
 }
-module.exports = { server, db, initDb, automation, group };
+module.exports = { server, db, initDb, automation, group, handleRequest, handler: handleRequest, maybeTriggerAutomation };

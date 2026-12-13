@@ -118,6 +118,11 @@ function createLocalDb(dbPath) {
 }
 
 function createDb(env = process.env) {
+  if (env.VERCEL && !(env.TURSO_DATABASE_URL && env.TURSO_AUTH_TOKEN)) {
+    // Serverless filesystems are read-only/ephemeral: local SQLite cannot
+    // work there, and node:sqlite must not be required in production.
+    throw new Error('TURSO_DATABASE_URL and TURSO_AUTH_TOKEN must be set on Vercel (serverless has no persistent disk).');
+  }
   if (env.TURSO_DATABASE_URL && env.TURSO_AUTH_TOKEN) {
     return createTursoDb(env.TURSO_DATABASE_URL, env.TURSO_AUTH_TOKEN);
   }

@@ -1,0 +1,11 @@
+node_modules/
+.env
+.env.*
+!.env.example
+data/
+*.db
+test.js
+seed.js
+render.yaml
+HF_README.md
+.git/

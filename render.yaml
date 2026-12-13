@@ -1,0 +1,45 @@
+# Render Blueprint for JibonSongi free hosting.
+# In Render: New > Blueprint, connect the GitHub repo that contains this file.
+# Render reads this file and asks you to fill in the secret values
+# (sync: false). Paste them there yourself; never commit real secrets.
+services:
+  - type: web
+    name: jibonsongi
+    runtime: node
+    plan: free
+    buildCommand: echo "No build step, zero dependencies"
+    startCommand: node server.js
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: "24"
+      - key: STARS_ENABLED
+        value: "0"
+      - key: PREMIUM_PRICE_STARS
+        value: "250"
+      - key: PREMIUM_WEEKLY_PRICE_STARS
+        value: "75"
+      - key: BOOST_PRICE_STARS
+        value: "50"
+      - key: VERIFIED_PRICE_STARS
+        value: "100"
+      # Filled in by the owner in the Render dashboard:
+      - key: BOT_TOKEN
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: APP_URL
+        sync: false
+      - key: TURSO_DATABASE_URL
+        sync: false
+      - key: TURSO_AUTH_TOKEN
+        sync: false
+      # Optional: owner's Telegram user ID for the daily admin report.
+      - key: ADMIN_TELEGRAM_ID
+        sync: false
+      # Webhook secret: owner invents a long random value, uses the same
+      # value as secret_token in the setWebhook call.
+      - key: WEBHOOK_SECRET
+        sync: false

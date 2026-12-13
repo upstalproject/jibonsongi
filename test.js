@@ -1,0 +1,700 @@
+'use strict';
+/* Integration test: starts the server on a temp DB and runs the main flows. */
+const { spawn } = require('child_process');
+const fs = require('fs');
+const path = require('path');
+const os = require('os');
+
+const PORT = 3456;
+const BASE = `http://localhost:${PORT}`;
+const tmpDb = path.join(os.tmpdir(), `jibonsongi-test-${Date.now()}.db`);
+let passed = 0, failed = 0;
+function check(name, cond, extra = '') {
+  if (cond) { passed++; console.log(`  PASS ${name}`); }
+  else { failed++; console.log(`  FAIL ${name} ${extra}`); }
+}
+async function call(method, route, body, token, headers = {}) {
+  const res = await fetch(BASE + route, {
+    method,
+    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}), ...headers },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  return { status: res.status, data: await res.json().catch(() => ({})) };
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function tursoAdapterUnitTests() {
+  // Mock the Turso Hrana HTTP API: no credentials, no network.
+  const { createTursoDb, encodeArg, decodeValue } = require('./db');
+  console.log('Turso adapter unit test (mock)');
+  check('encodeArg integer as string', JSON.stringify(encodeArg(42)) === JSON.stringify({ type: 'integer', value: '42' }));
+  check('encodeArg null', encodeArg(null).type === 'null');
+  check('encodeArg text', encodeArg('ঢাকা').type === 'text');
+  check('decodeValue integer to number', decodeValue({ type: 'integer', value: '7' }) === 7);
+  let lastRequest = null;
+  const mockFetch = async (url, opts) => {
+    lastRequest = { url, opts, body: JSON.parse(opts.body) };
+    const stmt = lastRequest.body.requests[0].stmt;
+    let result;
+    if (stmt.sql.startsWith('INSERT')) {
+      result = { cols: [], rows: [], affected_row_count: 1, last_insert_rowid: '99' };
+    } else if (stmt.sql.startsWith('CREATE')) {
+      result = { cols: [], rows: [], affected_row_count: 0, last_insert_rowid: null };
+    } else {
+      result = { cols: [{ name: 'id' }, { name: 'name' }, { name: 'photo' }],
+        rows: [[{ type: 'integer', value: '5' }, { type: 'text', value: 'ফাতেমা' }, { type: 'null' }]],
+        affected_row_count: 0, last_insert_rowid: null };
+    }
+    return { ok: true, json: async () => ({ results: [
+      { type: 'ok', response: { type: 'execute', result } },
+      { type: 'ok', response: { type: 'close' } },
+    ] }) };
+  };
+  const tdb = createTursoDb('libsql://jibonsongi-test.turso.io', 'mock-token', mockFetch);
+  const row = await tdb.get('SELECT id, name, photo FROM profiles WHERE user_id = ?', [5]);
+  check('turso get decodes row', row.id === 5 && row.name === 'ফাতেমা' && row.photo === null, JSON.stringify(row));
+  check('turso URL converted to https pipeline', lastRequest.url === 'https://jibonsongi-test.turso.io/v2/pipeline');
+  check('turso auth header sent', lastRequest.opts.headers.Authorization === 'Bearer mock-token');
+  check('turso args encoded', lastRequest.body.requests[0].stmt.args[0].value === '5');
+  const info = await tdb.run('INSERT INTO users (username) VALUES (?)', ['x']);
+  check('turso run lastInsertRowid', info.lastInsertRowid === 99 && info.changes === 1);
+  await tdb.exec('CREATE TABLE a (id INTEGER);\nCREATE TABLE b (id INTEGER);');
+  check('turso exec splits schema statements', lastRequest.body.requests.length === 3);
+}
+
+
+// ---------- Telegram Stars payment flow (mock Bot API) ----------
+async function starsPaymentTests() {
+  console.log('Telegram Stars payment test (mock Telegram API)');
+  const http = require('http');
+  const tgCalls = [];
+  const mockTg = http.createServer((req, res) => {
+    let data = '';
+    req.on('data', (c) => { data += c; });
+    req.on('end', () => {
+      const method = req.url.split('/').pop();
+      const body = data ? JSON.parse(data) : {};
+      tgCalls.push({ method, body });
+      let result = true;
+      if (method === 'createInvoiceLink') result = 'https://t.me/$mockinvoice123';
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, result }));
+    });
+  });
+  await new Promise((r) => mockTg.listen(3458, r));
+  const payDb = path.join(os.tmpdir(), `jibonsongi-pay-test-${Date.now()}.db`);
+  const server = spawn('node', ['server.js'], {
+    cwd: __dirname,
+    env: { ...process.env, PORT: '3457', DB_PATH: payDb, ADMIN_PASSWORD: 'test-admin-pass',
+      AUTOMATION_ENABLED: '0', BOT_TOKEN: 'test-bot-token', STARS_ENABLED: '1',
+      TELEGRAM_API_BASE: 'http://localhost:3458', WEBHOOK_SECRET: 'test-webhook-secret',
+      TURSO_DATABASE_URL: '', TURSO_AUTH_TOKEN: '', NODE_ENV: 'test' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  const P = 'http://localhost:3457';
+  const pcall = async (method, route, body, token, headers = {}) => {
+    const res = await fetch(P + route, { method,
+      headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}), ...headers },
+      body: body ? JSON.stringify(body) : undefined });
+    return { status: res.status, data: await res.json().catch(() => ({})) };
+  };
+  const hook = (update, secret = 'test-webhook-secret') =>
+    pcall('POST', '/webhook', update, null, secret ? { 'x-telegram-bot-api-secret-token': secret } : {});
+  try {
+    for (let i = 0; i < 50; i++) {
+      try { const r = await fetch(P + '/health'); if (r.ok) break; } catch {}
+      await sleep(200);
+    }
+    // Buyer with a linked Telegram id
+    let r = await pcall('POST', '/api/auth/register', { username: 'buyer_m', password: 'secret1' });
+    const buyerToken = r.data.token, buyerId = r.data.user_id;
+    const { DatabaseSync } = require('node:sqlite');
+    const pdb = new DatabaseSync(payDb);
+    pdb.prepare('UPDATE users SET telegram_id = ? WHERE id = ?').run('777001', buyerId);
+
+    // Invoice creation: payload, XTR, amount, pending row
+    r = await pcall('POST', '/api/payments/invoice', { product: 'premium' }, buyerToken);
+    check('premium invoice created', r.status === 200 && !!r.data.invoice_link && r.data.stars === 250, JSON.stringify(r.data));
+    const inv = tgCalls.find((c) => c.method === 'createInvoiceLink');
+    check('invoice is XTR with 250 stars (BD monthly price)', inv && inv.body.currency === 'XTR' && inv.body.prices[0].amount === 250);
+    check('invoice payload has product, user, nonce', !!inv && new RegExp(`^js:premium:${buyerId}:[0-9a-f]{24}$`).test(inv.body.payload), inv && inv.body.payload);
+    const payload = inv.body.payload;
+    let row = pdb.prepare('SELECT * FROM payments WHERE payload = ?').get(payload);
+    check('pending payment row stored', !!row && row.status === 'pending' && row.stars === 250 && row.user_id === buyerId);
+
+    // Webhook secret enforced
+    r = await hook({ pre_checkout_query: { id: 'q0', from: { id: 777001 }, currency: 'XTR', total_amount: 250, invoice_payload: payload } }, 'wrong-secret');
+    check('webhook rejects wrong secret', r.status === 401);
+    r = await hook({ pre_checkout_query: { id: 'q0', from: { id: 777001 }, currency: 'XTR', total_amount: 250, invoice_payload: payload } }, null);
+    check('webhook rejects missing secret', r.status === 401);
+
+    // Pre-checkout: ok for correct, reject for amount mismatch / unknown payload
+    r = await hook({ pre_checkout_query: { id: 'q1', from: { id: 777001 }, currency: 'XTR', total_amount: 250, invoice_payload: payload } });
+    let ans = tgCalls.filter((c) => c.method === 'answerPreCheckoutQuery').pop();
+    check('pre_checkout ok answered', r.status === 200 && ans.body.ok === true && ans.body.pre_checkout_query_id === 'q1');
+    r = await hook({ pre_checkout_query: { id: 'q2', from: { id: 777001 }, currency: 'XTR', total_amount: 5, invoice_payload: payload } });
+    ans = tgCalls.filter((c) => c.method === 'answerPreCheckoutQuery').pop();
+    check('pre_checkout amount mismatch rejected', ans.body.ok === false && !!ans.body.error_message);
+    r = await hook({ pre_checkout_query: { id: 'q3', from: { id: 777001 }, currency: 'XTR', total_amount: 250, invoice_payload: 'js:premium:999:deadbeef' } });
+    ans = tgCalls.filter((c) => c.method === 'answerPreCheckoutQuery').pop();
+    check('pre_checkout unknown payload rejected', ans.body.ok === false);
+    r = await pcall('GET', '/api/me', null, buyerToken);
+    check('no premium before successful_payment', r.data.is_premium === false);
+
+    // Successful payment grants premium once
+    const successUpdate = { message: { from: { id: 777001 }, chat: { id: 777001 },
+      successful_payment: { currency: 'XTR', total_amount: 250, invoice_payload: payload,
+        telegram_payment_charge_id: 'charge_aaa', provider_payment_charge_id: 'prov_aaa' } } };
+    r = await hook(successUpdate);
+    check('successful_payment webhook ok', r.status === 200);
+    r = await pcall('GET', '/api/me', null, buyerToken);
+    check('premium granted after payment', r.data.is_premium === true && !!r.data.premium_until);
+    const until1 = r.data.premium_until;
+    row = pdb.prepare('SELECT * FROM payments WHERE payload = ?').get(payload);
+    check('payment completed with charge id', row.status === 'completed' && row.telegram_payment_charge_id === 'charge_aaa' && !!row.completed_at);
+    check('confirmation message sent to buyer', tgCalls.some((c) => c.method === 'sendMessage' && String(c.body.chat_id) === '777001' && c.body.text.includes('Premium চালু')));
+
+    // Duplicate webhook: no double grant
+    r = await hook(successUpdate);
+    r = await pcall('GET', '/api/me', null, buyerToken);
+    check('duplicate webhook does not extend premium', r.data.premium_until === until1);
+
+    // Boost purchase
+    r = await pcall('POST', '/api/boost', {}, buyerToken);
+    check('boost invoice created 50 stars (BD price)', r.status === 200 && r.data.stars === 50 && r.data.product === 'boost');
+    const boostPayload = tgCalls.filter((c) => c.method === 'createInvoiceLink').pop().body.payload;
+    await hook({ message: { from: { id: 777001 }, chat: { id: 777001 },
+      successful_payment: { currency: 'XTR', total_amount: 50, invoice_payload: boostPayload,
+        telegram_payment_charge_id: 'charge_boost', provider_payment_charge_id: 'prov_boost' } } });
+    r = await pcall('GET', '/api/premium', null, buyerToken);
+    check('boost granted after payment', !!r.data.boosted_until && new Date(r.data.boosted_until) > new Date());
+
+    // Amount mismatch on successful_payment: recorded failed, nothing granted
+    r = await pcall('POST', '/api/auth/register', { username: 'buyer2_f', password: 'secret1' });
+    const buyer2Token = r.data.token, buyer2Id = r.data.user_id;
+    pdb.prepare('UPDATE users SET telegram_id = ? WHERE id = ?').run('777002', buyer2Id);
+    r = await pcall('POST', '/api/payments/invoice', { product: 'premium' }, buyer2Token);
+    const payload2 = tgCalls.filter((c) => c.method === 'createInvoiceLink').pop().body.payload;
+    await hook({ message: { from: { id: 777002 }, chat: { id: 777002 },
+      successful_payment: { currency: 'XTR', total_amount: 1, invoice_payload: payload2,
+        telegram_payment_charge_id: 'charge_bad', provider_payment_charge_id: 'prov_bad' } } });
+    r = await pcall('GET', '/api/me', null, buyer2Token);
+    check('amount mismatch grants nothing', r.data.is_premium === false);
+    row = pdb.prepare('SELECT * FROM payments WHERE payload = ?').get(payload2);
+    check('mismatch payment marked failed', row.status === 'failed');
+
+    // Admin payments view + totals
+    const adminH = { 'x-admin-password': 'test-admin-pass' };
+    r = await pcall('GET', '/api/admin/payments', null, null, adminH);
+    check('admin payments list and totals', r.status === 200 && r.data.totals.completed_stars === 300
+      && r.data.totals.completed_count === 2 && r.data.totals.failed_count === 1
+      && r.data.totals.today_stars === 300, JSON.stringify(r.data.totals));
+    const premiumPayment = r.data.payments.find((x) => x.telegram_payment_charge_id === 'charge_aaa');
+
+    // Daily report includes stars earned
+    r = await pcall('POST', '/api/admin/automation/run', { job: 'daily_report' }, null, adminH);
+    check('daily report includes stars earned', r.data.result.stats.stars_earned_today === 300, JSON.stringify(r.data.result.stats));
+
+    // Refund revokes premium
+    r = await pcall('POST', '/api/admin/payments/refund', { payment_id: premiumPayment.id }, null, adminH);
+    check('admin refund ok', r.status === 200 && r.data.status === 'refunded', JSON.stringify(r.data));
+    const refundCall = tgCalls.find((c) => c.method === 'refundStarPayment');
+    check('refundStarPayment called with charge id', !!refundCall
+      && refundCall.body.telegram_payment_charge_id === 'charge_aaa' && refundCall.body.user_id === 777001);
+    r = await pcall('GET', '/api/me', null, buyerToken);
+    check('premium revoked after refund', r.data.is_premium === false);
+    r = await pcall('POST', '/api/admin/payments/refund', { payment_id: premiumPayment.id }, null, adminH);
+    check('double refund rejected', r.status === 409);
+    r = await pcall('GET', '/api/admin/payments', null, null, adminH);
+    check('totals after refund', r.data.totals.completed_stars === 50 && r.data.totals.refunded_stars === 250,
+      JSON.stringify(r.data.totals));
+    // Weekly trial pack: 75 Stars, 7 days premium (buyer was refunded above)
+    r = await pcall('GET', '/api/premium', null, buyerToken);
+    check('BD pricing exposed', r.data.price_stars === 250 && r.data.weekly_price_stars === 75
+      && r.data.boost_price_stars === 50 && r.data.verified_price_stars === 100, JSON.stringify(r.data));
+    r = await pcall('POST', '/api/payments/invoice', { product: 'premium_weekly' }, buyerToken);
+    check('weekly invoice created 75 stars', r.status === 200 && r.data.stars === 75 && r.data.product === 'premium_weekly');
+    const weeklyPayload = tgCalls.filter((c) => c.method === 'createInvoiceLink').pop().body.payload;
+    check('weekly payload product', new RegExp(`^js:premium_weekly:${buyerId}:[0-9a-f]{24}$`).test(weeklyPayload), weeklyPayload);
+    await hook({ message: { from: { id: 777001 }, chat: { id: 777001 },
+      successful_payment: { currency: 'XTR', total_amount: 75, invoice_payload: weeklyPayload,
+        telegram_payment_charge_id: 'charge_weekly', provider_payment_charge_id: 'prov_weekly' } } });
+    r = await pcall('GET', '/api/me', null, buyerToken);
+    const weeklyDays = r.data.premium_until ? (new Date(r.data.premium_until) - Date.now()) / 86400000 : 0;
+    check('weekly pack grants about 7 days premium', r.data.is_premium === true && weeklyDays > 6 && weeklyDays < 8,
+      String(weeklyDays));
+
+    // Verified badge, incomplete profile: stays pending, admin override approves
+    r = await pcall('POST', '/api/payments/invoice', { product: 'verified' }, buyerToken);
+    check('verified invoice created 100 stars', r.status === 200 && r.data.stars === 100 && r.data.product === 'verified');
+    const verifPayload = tgCalls.filter((c) => c.method === 'createInvoiceLink').pop().body.payload;
+    await hook({ message: { from: { id: 777001 }, chat: { id: 777001 },
+      successful_payment: { currency: 'XTR', total_amount: 100, invoice_payload: verifPayload,
+        telegram_payment_charge_id: 'charge_verified', provider_payment_charge_id: 'prov_verified' } } });
+    r = await pcall('GET', '/api/me', null, buyerToken);
+    check('incomplete profile badge stays pending after payment', r.data.is_verified === false && r.data.verification_status === 'pending',
+      JSON.stringify({ v: r.data.is_verified, s: r.data.verification_status }));
+    r = await pcall('POST', '/api/payments/invoice', { product: 'verified' }, buyerToken);
+    check('second verified application blocked while pending', r.status === 409);
+    r = await pcall('GET', '/api/admin/verifications', null, null, adminH);
+    const vreq = r.data.verifications.find((x) => x.user_id === buyerId && x.status === 'pending');
+    check('verification request in admin queue', !!vreq && vreq.stars === 100, JSON.stringify(r.data.verifications));
+    r = await pcall('POST', '/api/admin/verifications/decide', { request_id: vreq.id, action: 'approve' }, null, adminH);
+    check('admin approve ok', r.status === 200 && r.data.status === 'approved');
+    r = await pcall('GET', '/api/me', null, buyerToken);
+    check('badge granted after admin override approval', r.data.is_verified === true && r.data.verification_status === 'approved');
+    r = await pcall('POST', '/api/admin/verifications/decide', { request_id: vreq.id, action: 'reject' }, null, adminH);
+    check('deciding twice rejected', r.status === 409);
+
+    // Verified rejection refunds Stars and grants no badge (buyer2)
+    r = await pcall('POST', '/api/payments/invoice', { product: 'verified' }, buyer2Token);
+    const verif2Payload = tgCalls.filter((c) => c.method === 'createInvoiceLink').pop().body.payload;
+    await hook({ message: { from: { id: 777002 }, chat: { id: 777002 },
+      successful_payment: { currency: 'XTR', total_amount: 100, invoice_payload: verif2Payload,
+        telegram_payment_charge_id: 'charge_verified2', provider_payment_charge_id: 'prov_verified2' } } });
+    r = await pcall('GET', '/api/admin/verifications', null, null, adminH);
+    const vreq2 = r.data.verifications.find((x) => x.user_id === buyer2Id && x.status === 'pending');
+    r = await pcall('POST', '/api/admin/verifications/decide', { request_id: vreq2.id, action: 'reject' }, null, adminH);
+    check('admin reject refunds stars', r.status === 200 && r.data.refund_ok === true && r.data.status === 'refunded',
+      JSON.stringify(r.data));
+    check('refundStarPayment called for verified rejection',
+      tgCalls.some((c) => c.method === 'refundStarPayment' && c.body.telegram_payment_charge_id === 'charge_verified2'));
+    r = await pcall('GET', '/api/me', null, buyer2Token);
+    check('rejected user has no badge', r.data.is_verified === false && r.data.verification_status === 'refunded');
+    row = pdb.prepare('SELECT * FROM payments WHERE payload = ?').get(verif2Payload);
+    check('rejected verified payment marked refunded', row.status === 'refunded');
+
+
+    // ---------- Auto-verification engine ----------
+    // Real PNG fixture (220x220 noise) so photo signature, dimensions and
+    // hash checks run against a genuine image file.
+    const zlib = require('zlib');
+    const crcTable = [];
+    for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; crcTable[n] = c >>> 0; }
+    const crc32 = (buf) => { let c = 0xffffffff; for (const b of buf) c = crcTable[(c ^ b) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+    const pngChunk = (type, data) => {
+      const len = Buffer.alloc(4); len.writeUInt32BE(data.length);
+      const body = Buffer.concat([Buffer.from(type, 'ascii'), data]);
+      const crc = Buffer.alloc(4); crc.writeUInt32BE(crc32(body));
+      return Buffer.concat([len, body, crc]);
+    };
+    const makePhoto = (seed) => {
+      const w = 220, h = 220;
+      const raw = Buffer.alloc(h * (1 + w * 3));
+      let x = seed * 2654435761 >>> 0;
+      for (let i = 0; i < raw.length; i++) {
+        if (i % (1 + w * 3) === 0) { raw[i] = 0; continue; }
+        x = (x * 1664525 + 1013904223) >>> 0; raw[i] = (x >>> 24) & 0xff;
+      }
+      const ihdr = Buffer.alloc(13);
+      ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 2;
+      const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+        pngChunk('IHDR', ihdr), pngChunk('IDAT', zlib.deflateSync(raw)), pngChunk('IEND', Buffer.alloc(0))]);
+      return 'data:image/png;base64,' + png.toString('base64');
+    };
+    const completeProfile = (token, over = {}) => pcall('POST', '/api/profile', {
+      name: 'যাচাই পাত্র', gender: 'male', dob: '1994-02-02', district: 'ঢাকা',
+      country: 'Bangladesh', city: 'ঢাকা', profession: 'শিক্ষক', education: 'অনার্স',
+      marital_status: 'never_married', about: 'পরিবার নিয়ে ঢাকায় থাকি, সৎ আর ধার্মিক জীবনসঙ্গী খুঁজছি।',
+      pref_age_min: 22, pref_age_max: 32, photo_data: makePhoto(1), ...over,
+    }, token);
+    const registerTgUser = async (username, tgId) => {
+      const reg = await pcall('POST', '/api/auth/register', { username, password: 'secret1' });
+      pdb.prepare('UPDATE users SET telegram_id = ? WHERE id = ?').run(String(tgId), reg.data.user_id);
+      return { token: reg.data.token, id: reg.data.user_id, tgId };
+    };
+    const payVerified = async (u, chargeId) => {
+      const invRes = await pcall('POST', '/api/payments/invoice', { product: 'verified' }, u.token);
+      if (invRes.status !== 200) return invRes;
+      const payload = tgCalls.filter((c) => c.method === 'createInvoiceLink').pop().body.payload;
+      await hook({ message: { from: { id: u.tgId }, chat: { id: u.tgId },
+        successful_payment: { currency: 'XTR', total_amount: 100, invoice_payload: payload,
+          telegram_payment_charge_id: chargeId, provider_payment_charge_id: 'prov_' + chargeId } } });
+      return invRes;
+    };
+    const verifRow = async (userId) => {
+      const res = await pcall('GET', '/api/admin/verifications', null, null, adminH);
+      return { row: res.data.verifications.find((x) => x.user_id === userId), summary: res.data.summary };
+    };
+
+    // 1) Clean complete profile: auto-approved immediately on payment
+    const clean = await registerTgUser('clean_m', 777101);
+    await completeProfile(clean.token, { name: 'পরিষ্কার পাত্র', photo_data: makePhoto(11) });
+    await payVerified(clean, 'charge_v_clean');
+    r = await pcall('GET', '/api/me', null, clean.token);
+    check('clean profile auto-approved badge on payment', r.data.is_verified === true
+      && r.data.verification_status === 'approved' && r.data.verification_decision === 'auto_approved',
+      JSON.stringify(r.data));
+    let vr = await verifRow(clean.id);
+    check('auto-approval logged with score and reasons', vr.row.decision === 'auto_approved'
+      && vr.row.score >= 90 && JSON.parse(vr.row.reasons).length > 0, JSON.stringify(vr.row));
+    check('approval bot message says not government ID',
+      tgCalls.some((c) => c.method === 'sendMessage' && String(c.body.chat_id) === '777101'
+        && c.body.text.includes('যাচাই করা প্রোফাইল') && c.body.text.includes('সরকারি পরিচয়পত্র যাচাই নয়')));
+
+    // 2) Scam pattern in bio: auto-reject + automatic refund
+    const scam = await registerTgUser('scam_v_m', 777102);
+    await completeProfile(scam.token, { name: 'প্রতারক পাত্র', photo_data: makePhoto(12),
+      about: 'বিয়ের আগে বিকাশে টাকা পাঠান 01712345678, তারপর কথা হবে ইনশাআল্লাহ।' });
+    await payVerified(scam, 'charge_v_scam');
+    r = await pcall('GET', '/api/me', null, scam.token);
+    check('scam profile auto-rejected, no badge', r.data.is_verified === false
+      && r.data.verification_status === 'refunded' && r.data.verification_decision === 'auto_rejected',
+      JSON.stringify(r.data));
+    check('scam rejection refunded automatically',
+      tgCalls.some((c) => c.method === 'refundStarPayment' && c.body.telegram_payment_charge_id === 'charge_v_scam'));
+
+    // 3) Duplicate photo of a verified account: auto-reject + refund
+    const dupe = await registerTgUser('dupe_m', 777103);
+    await completeProfile(dupe.token, { name: 'অন্য নাম পাত্র', photo_data: makePhoto(11) });
+    await payVerified(dupe, 'charge_v_dupe');
+    r = await pcall('GET', '/api/me', null, dupe.token);
+    check('duplicate verified photo auto-rejected and refunded', r.data.is_verified === false
+      && r.data.verification_status === 'refunded'
+      && tgCalls.some((c) => c.method === 'refundStarPayment' && c.body.telegram_payment_charge_id === 'charge_v_dupe'),
+      JSON.stringify(r.data));
+
+    // 4) Borderline incomplete: pending with checklist, approve after fix
+    const border = await registerTgUser('border_v_f', 777104);
+    await pcall('POST', '/api/profile', { name: 'অসম্পূর্ণ পাত্রী', gender: 'female', dob: '2000-01-01', district: 'ঢাকা' }, border.token);
+    await payVerified(border, 'charge_v_border');
+    r = await pcall('GET', '/api/me', null, border.token);
+    check('borderline stays pending with fix checklist', r.data.is_verified === false
+      && r.data.verification_status === 'pending'
+      && Array.isArray(r.data.verification_checklist) && r.data.verification_checklist.length >= 3,
+      JSON.stringify(r.data));
+    check('checklist sent to user by bot',
+      tgCalls.some((c) => c.method === 'sendMessage' && String(c.body.chat_id) === '777104'
+        && c.body.text.includes('ঠিক করলেই')));
+    r = await completeProfile(border.token, { name: 'অসম্পূর্ণ পাত্রী', gender: 'female', dob: '2000-01-01',
+      photo_data: makePhoto(14) });
+    check('profile fix triggers immediate auto-approval',
+      r.data.verification && r.data.verification.decision === 'auto_approved', JSON.stringify(r.data));
+    r = await pcall('GET', '/api/me', null, border.token);
+    check('badge on after borderline fix, no admin involved', r.data.is_verified === true);
+
+    // 5) Still incomplete after 7 days: hourly job rejects + refunds
+    const stale = await registerTgUser('stale_v_f', 777105);
+    await pcall('POST', '/api/profile', { name: 'পুরনো পাত্রী', gender: 'female', dob: '2000-01-01', district: 'ঢাকা' }, stale.token);
+    await payVerified(stale, 'charge_v_stale');
+    pdb.prepare("UPDATE verification_requests SET created_at = datetime('now', '-8 day') WHERE user_id = ?").run(stale.id);
+    r = await pcall('POST', '/api/admin/automation/run', { job: 'verification' }, null, adminH);
+    check('verification job expires stale pending', r.data.ok === true && r.data.result.expired_refunded === 1,
+      JSON.stringify(r.data));
+    r = await pcall('GET', '/api/me', null, stale.token);
+    check('stale incomplete refunded after 7 days', r.data.is_verified === false
+      && r.data.verification_status === 'refunded' && r.data.verification_decision === 'expired_incomplete'
+      && tgCalls.some((c) => c.method === 'refundStarPayment' && c.body.telegram_payment_charge_id === 'charge_v_stale'),
+      JSON.stringify(r.data));
+
+    // 6) Serious open moderation flag holds badge until resolved
+    const flagged = await registerTgUser('flagged_m', 777106);
+    await completeProfile(flagged.token, { name: 'flag পাত্র', photo_data: makePhoto(16) });
+    pdb.prepare("INSERT INTO moderation_flags (user_id, source, reason, score, status) VALUES (?, 'chat', 'পরীক্ষা flag', 3, 'pending')").run(flagged.id);
+    await payVerified(flagged, 'charge_v_flagged');
+    r = await pcall('GET', '/api/me', null, flagged.token);
+    check('flagged account held pending, not rejected', r.data.is_verified === false
+      && r.data.verification_status === 'pending', JSON.stringify(r.data));
+    pdb.prepare("UPDATE moderation_flags SET status = 'approved' WHERE user_id = ?").run(flagged.id);
+    r = await pcall('POST', '/api/admin/automation/run', { job: 'verification' }, null, adminH);
+    check('hourly re-check approves after flag resolved', r.data.result.auto_approved === 1, JSON.stringify(r.data));
+    r = await pcall('GET', '/api/me', null, flagged.token);
+    check('badge on after flag resolved', r.data.is_verified === true);
+
+    // 7) Underage profile (inserted directly, API blocks it): auto-reject
+    const young = await registerTgUser('young_m', 777107);
+    pdb.prepare(`INSERT INTO profiles (user_id, name, gender, dob, district, profession, marital_status, about, pref_age_min, pref_age_max, photo)
+      VALUES (?, 'ছোট পাত্র', 'male', '2015-01-01', 'ঢাকা', 'ছাত্র', 'never_married',
+      'পরিবার নিয়ে থাকি, সৎ জীবনসঙ্গী খুঁজছি ইনশাআল্লাহ।', 18, 25, ?)`).run(young.id, makePhoto(17));
+    await payVerified(young, 'charge_v_young');
+    r = await pcall('GET', '/api/me', null, young.token);
+    check('underage auto-rejected and refunded', r.data.is_verified === false
+      && r.data.verification_status === 'refunded'
+      && tgCalls.some((c) => c.method === 'refundStarPayment' && c.body.telegram_payment_charge_id === 'charge_v_young'),
+      JSON.stringify(r.data));
+
+    // Admin decision log summary + automation dashboard counts
+    vr = await verifRow(clean.id);
+    check('admin summary counts auto decisions', vr.summary.auto_approved === 3
+      && vr.summary.auto_rejected === 3 && vr.summary.expired_incomplete === 1 && vr.summary.pending === 0,
+      JSON.stringify(vr.summary));
+    r = await pcall('GET', '/api/admin/automation', null, null, adminH);
+    check('automation dashboard shows verification job and counts',
+      !!r.data.jobs.verification && r.data.verification.auto_approved === 3
+      && r.data.verification.auto_rejected === 3, JSON.stringify(r.data.verification));
+
+    // 8) Manual override still works: revoke, then approve again
+    vr = await verifRow(clean.id);
+    r = await pcall('POST', '/api/admin/verifications/decide', { request_id: vr.row.id, action: 'revoke' }, null, adminH);
+    check('admin override revoke ok', r.status === 200 && r.data.status === 'revoked', JSON.stringify(r.data));
+    r = await pcall('GET', '/api/me', null, clean.token);
+    check('badge removed after revoke', r.data.is_verified === false && r.data.verification_status === 'revoked');
+    r = await pcall('POST', '/api/admin/verifications/decide', { request_id: vr.row.id, action: 'approve' }, null, adminH);
+    check('admin override re-approve ok', r.status === 200 && r.data.decision === 'manual_approved');
+    r = await pcall('GET', '/api/me', null, clean.token);
+    check('badge back after override approve', r.data.is_verified === true);
+
+    pdb.close();
+  } finally {
+    server.kill();
+    mockTg.close();
+    try { fs.unlinkSync(payDb); } catch {}
+  }
+}
+
+(async () => {
+  await tursoAdapterUnitTests();
+  const server = spawn('node', ['server.js'], {
+    cwd: __dirname,
+    env: { ...process.env, PORT: String(PORT), DB_PATH: tmpDb, ADMIN_PASSWORD: 'test-admin-pass', AUTOMATION_ENABLED: '0', BOT_TOKEN: '', STARS_ENABLED: '', TURSO_DATABASE_URL: '', TURSO_AUTH_TOKEN: '', NODE_ENV: 'test' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  try {
+    for (let i = 0; i < 50; i++) {
+      try { const r = await fetch(BASE + '/health'); if (r.ok) break; } catch {}
+      await sleep(200);
+    }
+    console.log('JibonSongi integration test');
+
+    // Static + safety pages
+    const home = await fetch(BASE + '/');
+    const homeText = await home.text();
+    check('home page loads with onboarding UI', home.status === 200 && homeText.includes('view-onboard'));
+    check('privacy page loads', (await fetch(BASE + '/privacy.html')).status === 200);
+    check('terms page loads', (await fetch(BASE + '/terms.html')).status === 200);
+
+    // Events (anonymous signup_started)
+    let r = await call('POST', '/api/events', { name: 'signup_started', anon_id: 'test-anon' });
+    check('funnel event accepted', r.status === 201);
+
+    // Register inviter + invitee with referral
+    r = await call('POST', '/api/auth/register', { username: 'inviter_m', password: 'secret1' });
+    check('register inviter', r.status === 201 && !!r.data.token);
+    const inviterToken = r.data.token, inviterId = r.data.user_id;
+    r = await call('GET', '/api/me', null, inviterToken);
+    const refCode = r.data.referral_code;
+    check('referral code issued', !!refCode, JSON.stringify(r.data));
+
+    r = await call('POST', '/api/auth/register', { username: 'invitee_f', password: 'secret1', ref: refCode });
+    check('register invitee with ref', r.status === 201);
+    const inviteeToken = r.data.token, inviteeId = r.data.user_id;
+
+    // Under 18 rejected
+    r = await call('POST', '/api/profile', { name: 'ছোট', gender: 'female', dob: '2015-01-01', district: 'ঢাকা' }, inviteeToken);
+    check('under 18 profile rejected', r.status === 403, JSON.stringify(r.data));
+
+    // Onboarding completion (profile create) triggers referral reward
+    r = await call('POST', '/api/profile', {
+      name: 'পরীক্ষা পাত্রী', gender: 'female', dob: '2000-05-10', district: 'ঢাকা',
+      country: 'Bangladesh', city: 'মিরপুর', profession: 'শিক্ষক', education: 'অনার্স',
+      marital_status: 'never_married', religious_practice: 'নিয়মিত নামাজ পড়ি', height_cm: 160,
+      about: 'পরীক্ষার profile', pref_age_min: 24, pref_age_max: 35,
+    }, inviteeToken);
+    check('invitee profile created (onboarding done)', r.status === 200, JSON.stringify(r.data));
+    // Photo stored in DB as data URL (survives ephemeral free-host disk)
+    const tinyPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=';
+    r = await call('POST', '/api/profile', {
+      name: 'পরীক্ষা পাত্রী', gender: 'female', dob: '2000-05-10', district: 'ঢাকা', photo_data: tinyPng,
+    }, inviteeToken);
+    check('profile photo accepted', r.status === 200, JSON.stringify(r.data));
+    r = await call('GET', '/api/me', null, inviteeToken);
+    check('photo returned from DB as data URL', r.data.profile && r.data.profile.photo === tinyPng);
+    r = await call('GET', '/api/me', null, inviteeToken);
+    check('invitee got 7 day premium reward', r.data.is_premium === true && !!r.data.premium_until);
+    r = await call('GET', '/api/referral', null, inviterToken);
+    check('referral stats show rewarded invite', r.data.invited === 1 && r.data.rewarded === 1, JSON.stringify(r.data));
+
+    // Inviter profile (male)
+    r = await call('POST', '/api/profile', {
+      name: 'পরীক্ষা পাত্র', gender: 'male', dob: '1995-03-03', district: 'ঢাকা',
+      country: 'Saudi Arabia', city: 'রিয়াদ', probashi: true, profession: 'প্রবাসী শ্রমিক',
+      education: 'HSC', marital_status: 'never_married', height_cm: 172, about: 'পরীক্ষার profile',
+    }, inviterToken);
+    check('inviter profile created', r.status === 200);
+
+    // Create 7 more female profiles to test free limit on a fresh male user
+    for (let i = 1; i <= 7; i++) {
+      const reg = await call('POST', '/api/auth/register', { username: 'test_f' + i, password: 'secret1' });
+      await call('POST', '/api/profile', {
+        name: 'পরীক্ষা মেয়ে ' + i, gender: 'female', dob: '2001-01-01', district: 'ঢাকা',
+        country: 'Bangladesh', city: 'ঢাকা', profession: 'চাকরি', education: 'অনার্স',
+      }, reg.data.token);
+    }
+    r = await call('POST', '/api/auth/register', { username: 'free_male', password: 'secret1' });
+    const freeToken = r.data.token;
+    await call('POST', '/api/profile', {
+      name: 'ফ্রি পাত্র', gender: 'male', dob: '1996-06-06', district: 'ঢাকা', country: 'Bangladesh',
+    }, freeToken);
+    r = await call('GET', '/api/browse', null, freeToken);
+    check('free browse returns max 5 profiles', r.data.profiles.length === 5, 'got ' + r.data.profiles.length);
+    check('free remaining today is 0 after viewing 5', r.data.remaining_today === 0);
+    // Like them all so next browse would need new profiles, limit must block
+    for (const p of r.data.profiles) await call('POST', '/api/interest', { to_id: p.user_id, kind: 'pass' }, freeToken);
+    r = await call('GET', '/api/browse', null, freeToken);
+    check('free daily limit enforced server-side', r.data.limit_reached === true && r.data.profiles.length === 0);
+
+    // Mutual interest + chat
+    r = await call('GET', '/api/browse', null, inviterToken);
+    const seen = r.data.profiles.find((p) => p.user_id === inviteeId);
+    check('browse shows opposite gender profile', !!seen);
+    r = await call('POST', '/api/interest', { to_id: inviteeId, kind: 'like' }, inviterToken);
+    check('like sent, not mutual yet', r.data.ok === true && r.data.mutual === false);
+    r = await call('POST', '/api/chat', { to_id: inviteeId, body: 'আসসালামু আলাইকুম' }, inviterToken);
+    check('chat blocked before mutual interest', r.status === 403);
+    r = await call('POST', '/api/interest', { to_id: inviterId, kind: 'like' }, inviteeToken);
+    check('mutual interest detected', r.data.mutual === true);
+    r = await call('GET', '/api/matches', null, inviterToken);
+    check('match listed', r.data.matches.some((m) => m.user_id === inviteeId));
+    r = await call('POST', '/api/chat', { to_id: inviteeId, body: 'আসসালামু আলাইকুম, কেমন আছেন?' }, inviterToken);
+    check('chat message sent after match', r.status === 201);
+    r = await call('POST', '/api/chat', { to_id: inviteeId, body: 'আমার নম্বর 01712345678, কল করুন' }, inviterToken);
+    check('phone number blocked in chat', r.status === 422 && r.data.blocked_contact_info === true, JSON.stringify(r.data));
+    r = await call('POST', '/api/chat', { to_id: inviteeId, body: 'whatsapp এ আসুন' }, inviterToken);
+    check('whatsapp mention blocked in chat', r.status === 422);
+    r = await call('GET', '/api/chat?with=' + inviterId, null, inviteeToken);
+    check('chat history readable by other side', r.data.messages && r.data.messages.length === 1, JSON.stringify(r));
+
+    // Report + block
+    r = await call('POST', '/api/report', { reported_id: inviterId, reason: 'পরীক্ষা report' }, inviteeToken);
+    check('report accepted', r.status === 201);
+    r = await call('POST', '/api/block', { blocked_id: inviterId }, inviteeToken);
+    check('block accepted', r.status === 200);
+    r = await call('GET', '/api/chat?with=' + inviterId, null, inviteeToken);
+    check('chat blocked after block', r.status === 403);
+
+    // Premium stub must not fake payment
+    r = await call('GET', '/api/premium', null, freeToken);
+    check('premium page data BD prices, stars disabled', r.data.stars_enabled === false && r.data.price_stars === 250 && r.data.weekly_price_stars === 75 && r.data.boost_price_stars === 50 && r.data.verified_price_stars === 100);
+    r = await call('POST', '/api/premium/invoice', {}, freeToken);
+    check('stars invoice stub returns 501 without token', r.status === 501);
+    r = await call('POST', '/api/boost', {}, freeToken);
+    check('boost invoice 501 without stars enabled', r.status === 501);
+
+    // Webhook stub without token
+    r = await call('POST', '/webhook', { message: { text: '/start', chat: { id: 1 } } });
+    check('webhook inactive without BOT_TOKEN', r.status === 501);
+    r = await call('POST', '/api/auth/telegram', { initData: 'x' });
+    check('telegram auth inactive without BOT_TOKEN', r.status === 501);
+
+
+    // ---------- Admin automation ----------
+    const adminH = { 'x-admin-password': 'test-admin-pass' };
+    const { DatabaseSync } = require('node:sqlite');
+    const directDb = new DatabaseSync(tmpDb);
+    const directRun = (sql, ...params) => {
+      for (let i = 0; i < 20; i++) {
+        try { return directDb.prepare(sql).run(...params); }
+        catch (e) { if (!/locked|busy/i.test(e.message)) throw e; }
+      }
+      throw new Error('db locked');
+    };
+
+    // Clear scam profile: payment app + number + money ask -> auto-ban
+    r = await call('POST', '/api/auth/register', { username: 'scammer_m', password: 'secret1' });
+    const scammerToken = r.data.token, scammerId = r.data.user_id;
+    await call('POST', '/api/profile', {
+      name: 'প্রতারক', gender: 'male', dob: '1994-01-01', district: 'ঢাকা',
+      about: 'বিয়ের আগে বিকাশে টাকা পাঠান 01712345678, registration fee লাগবে',
+    }, scammerToken);
+    // Borderline profile: one weak signal only -> flag, never auto-ban
+    r = await call('POST', '/api/auth/register', { username: 'borderline_f', password: 'secret1' });
+    const borderlineToken = r.data.token, borderlineId = r.data.user_id;
+    await call('POST', '/api/profile', {
+      name: 'সীমান্ত পাত্রী', gender: 'female', dob: '2000-01-01', district: 'ঢাকা',
+      profession: 'ট্রাভেল এজেন্সি', education: 'অনার্স', about: 'আমি visa সংক্রান্ত কাজ করি, পরিবার নিয়ে থাকি।',
+    }, borderlineToken);
+
+    r = await call('POST', '/api/admin/automation/run', { job: 'moderation' }, null, adminH);
+    check('automation moderation run ok', r.status === 200 && r.data.ok === true, JSON.stringify(r.data));
+    check('clear scam auto-banned', r.data.result.auto_banned >= 1, JSON.stringify(r.data.result));
+    r = await call('GET', '/api/me', null, scammerToken);
+    check('scammer session killed after auto-ban', r.status === 401);
+    r = await call('GET', '/api/me', null, borderlineToken);
+    check('borderline user NOT banned on weak signal', r.status === 200);
+    r = await call('GET', '/api/admin/automation', null, null, adminH);
+    check('automation status has jobs and log', !!r.data.jobs.moderation && r.data.log.length > 0);
+    const borderlineFlag = r.data.flags.find((f) => f.user_id === borderlineId && f.status === 'pending');
+    check('borderline queued in flag list with reason', !!borderlineFlag && !!borderlineFlag.reason, JSON.stringify(r.data.flags));
+    const scamFlag = r.data.flags.find((f) => f.user_id === scammerId && f.status === 'auto_banned');
+    check('auto-ban logged as reversible flag', !!scamFlag);
+    // Reverse the auto-ban from admin panel, then ban again via flag action
+    r = await call('POST', '/api/admin/automation/flag', { flag_id: scamFlag.id, action: 'unban' }, null, adminH);
+    check('admin can reverse auto-ban', r.data.ok === true);
+    r = await call('POST', '/api/auth/login', { username: 'scammer_m', password: 'secret1' });
+    check('unbanned user can login again', r.status === 200);
+    r = await call('POST', '/api/admin/automation/flag', { flag_id: borderlineFlag.id, action: 'approve' }, null, adminH);
+    check('admin approves borderline flag', r.data.ok === true);
+
+    // Dormant: inactive 30+ days hidden from browse until return
+    r = await call('POST', '/api/auth/register', { username: 'dormant_f', password: 'secret1' });
+    const dormantId = r.data.user_id;
+    await call('POST', '/api/profile', { name: 'ঘুমন্ত পাত্রী', gender: 'female', dob: '2000-01-01', district: 'সিলেট' }, r.data.token);
+    r = await call('POST', '/api/auth/register', { username: 'active_f', password: 'secret1' });
+    const activeId = r.data.user_id;
+    await call('POST', '/api/profile', { name: 'সক্রিয় পাত্রী', gender: 'female', dob: '2000-01-01', district: 'সিলেট', profession: 'শিক্ষক', education: 'অনার্স', about: 'পরিবার নিয়ে থাকি' }, r.data.token);
+    directRun("UPDATE users SET last_active_at = datetime('now', '-40 day') WHERE id = ?", dormantId);
+    r = await call('POST', '/api/admin/automation/run', { job: 'quality' }, null, adminH);
+    check('quality job marks dormant', r.data.result.marked_dormant >= 1, JSON.stringify(r.data.result));
+    r = await call('POST', '/api/auth/register', { username: 'sylhet_m', password: 'secret1' });
+    const sylhetToken = r.data.token;
+    await call('POST', '/api/profile', { name: 'সিলেটি পাত্র', gender: 'male', dob: '1995-01-01', district: 'সিলেট', pref_district: 'সিলেট' }, sylhetToken);
+    r = await call('GET', '/api/browse', null, sylhetToken);
+    const browseIds = r.data.profiles.map((p) => p.user_id);
+    check('dormant profile hidden from browse', !browseIds.includes(dormantId) && browseIds.includes(activeId), JSON.stringify(browseIds));
+
+    // Premium expiry: reminder 2 days before, downgrade after expiry
+    r = await call('POST', '/api/auth/register', { username: 'expiring_m', password: 'secret1' });
+    const expiringToken = r.data.token, expiringId = r.data.user_id;
+    await call('POST', '/api/profile', { name: 'মেয়াদ পাত্র', gender: 'male', dob: '1995-01-01', district: 'ঢাকা' }, expiringToken);
+    directRun("UPDATE users SET premium_until = datetime('now', '+1 day') WHERE id = ?", expiringId);
+    r = await call('POST', '/api/admin/automation/run', { job: 'engagement' }, null, adminH);
+    check('engagement job sends premium expiry reminder', r.data.result.premium_expiry_reminders >= 1, JSON.stringify(r.data.result));
+    r = await call('GET', '/api/notifications', null, expiringToken);
+    check('expiry reminder in notifications', r.data.notifications.some((n) => n.kind === 'premium_expiry'));
+    r = await call('POST', '/api/notifications/opt-out', { opt_out: true }, expiringToken);
+    check('notification opt-out works', r.data.notify_opt_out === true);
+    directRun("UPDATE users SET premium_until = datetime('now', '-1 day') WHERE id = ?", expiringId);
+    r = await call('POST', '/api/admin/automation/run', { job: 'cleanup' }, null, adminH);
+    check('cleanup downgrades expired premium', r.data.result.premium_downgraded >= 1, JSON.stringify(r.data.result));
+    r = await call('GET', '/api/me', null, expiringToken);
+    check('expired premium no longer premium', r.data.is_premium === false);
+
+    // Daily report generation + storage + log
+    r = await call('POST', '/api/admin/automation/run', { job: 'daily_report' }, null, adminH);
+    check('daily report generated with stats', r.data.ok === true && r.data.result.stats.total_users >= 10, JSON.stringify(r.data));
+    r = await call('GET', '/api/admin/automation', null, null, adminH);
+    check('daily report stored for admin panel', r.data.daily_reports.length >= 1 && r.data.daily_reports[0].body.includes('daily report'));
+    check('automation log records runs', r.data.log.some((l) => l.action === 'run_completed'));
+    // Toggle + banned words editor
+    r = await call('POST', '/api/admin/automation/toggle', { job: 'engagement', enabled: false }, null, adminH);
+    check('automation toggle off', r.data.enabled === false);
+    r = await call('POST', '/api/admin/automation/toggle', { job: 'engagement', enabled: true }, null, adminH);
+    check('automation toggle on', r.data.enabled === true);
+    r = await call('POST', '/api/admin/automation/banned-words', { words: ['bkash', 'টাকা পাঠান', 'পরীক্ষা শব্দ'] }, null, adminH);
+    check('banned words editor saves', r.data.banned_words.includes('পরীক্ষা শব্দ'));
+    directDb.close();
+
+    // Admin: auth, profiles, reports, stats, ban
+    r = await call('GET', '/api/admin/profiles', null, null, { 'x-admin-password': 'wrong' });
+    check('admin rejects wrong password', r.status === 401);
+    r = await call('GET', '/api/admin/profiles', null, null, { 'x-admin-password': 'test-admin-pass' });
+    check('admin lists profiles', r.status === 200 && r.data.profiles.length >= 9, 'count ' + (r.data.profiles || []).length);
+    r = await call('GET', '/api/admin/reports', null, null, { 'x-admin-password': 'test-admin-pass' });
+    check('admin sees report', r.data.reports.length === 1);
+    r = await call('GET', '/api/admin/stats', null, null, { 'x-admin-password': 'test-admin-pass' });
+    check('admin stats with funnel', r.status === 200 && r.data.users >= 10 && r.data.funnel.profile_completed >= 2 && r.data.funnel.first_match >= 1, JSON.stringify(r.data));
+    r = await call('POST', '/api/admin/notify-daily', {}, null, { 'x-admin-password': 'test-admin-pass' });
+    check('daily notify hook dry run', r.data.dry_run === true);
+    r = await call('POST', '/api/admin/ban', { user_id: inviterId }, null, { 'x-admin-password': 'test-admin-pass' });
+    check('admin ban works', r.data.banned === true);
+    r = await call('GET', '/api/me', null, inviterToken);
+    check('banned user session killed', r.status === 401);
+
+  } finally {
+    server.kill();
+    try { fs.unlinkSync(tmpDb); } catch {}
+  }
+  await starsPaymentTests();
+  console.log(`\nResult: ${passed} passed, ${failed} failed`);
+  process.exit(failed ? 1 : 0);
+})();

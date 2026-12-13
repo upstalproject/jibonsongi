@@ -611,6 +611,68 @@ async function handleApi(req, res, url) {
         ...(ok ? {} : { error: 'Bot setup পুরোপুরি হয়নি। উপরের বিবরণ দেখুন।' }),
       });
     }
+    if (route === '/api/admin/setup-bot-photo' && method === 'POST') {
+      // Set the bot profile photo (logo) from the deployed app assets.
+      // Telegram setMyProfilePhoto needs multipart form data: a JSON
+      // "photo" field pointing at the attached file part named "logo".
+      // The token never appears in the response or in error text.
+      if (!BOT_TOKEN) return send(res, 400, { ok: false, error: 'BOT_TOKEN set করা নেই। আগে hosting এর environment variable এ BOT_TOKEN বসিয়ে আবার deploy করুন, তারপর আবার চেষ্টা করুন।' });
+      const appUrl = APP_URL.replace(/\/+$/, '');
+      if (!appUrl) return send(res, 400, { ok: false, error: 'APP_URL set করা নেই। আগে hosting এর environment variable এ APP_URL বসিয়ে আবার deploy করুন।' });
+      const logoUrl = appUrl + '/assets/logo.jpg';
+      const clean = (value) => String(value == null ? '' : value).split(BOT_TOKEN).join('[redacted]');
+      let logoBuffer;
+      try {
+        const logoResp = await fetch(logoUrl, {
+          headers: { Accept: 'image/jpeg' },
+          ...(typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? { signal: AbortSignal.timeout(15000) } : {}),
+        });
+        if (!logoResp.ok) {
+          return send(res, 502, { ok: false, logo_url: logoUrl, status: logoResp.status,
+            description: `Logo fetch HTTP ${logoResp.status}`,
+            error: `Logo download হয়নি (${logoUrl} থেকে HTTP ${logoResp.status})। আগে logo.jpg সহ deploy হয়েছে কিনা দেখুন।` });
+        }
+        logoBuffer = Buffer.from(await logoResp.arrayBuffer());
+      } catch (e) {
+        return send(res, 502, { ok: false, logo_url: logoUrl,
+          description: clean(e && e.message),
+          error: 'Logo download করা যায়নি: ' + clean(e && e.message) });
+      }
+      if (!logoBuffer.length || logoBuffer.length > 10 * 1024 * 1024
+        || logoBuffer[0] !== 0xff || logoBuffer[1] !== 0xd8) {
+        return send(res, 502, { ok: false, logo_url: logoUrl, logo_bytes: logoBuffer.length,
+          description: 'Downloaded logo is not a valid JPEG within size limits',
+          error: 'Logo file ঠিক JPEG নয় বা আকার বেশি বড়। public/assets/logo.jpg যাচাই করে আবার deploy করুন।' });
+      }
+      const form = new FormData();
+      form.append('photo', JSON.stringify({ type: 'static', photo: 'attach://logo' }));
+      form.append('logo', new Blob([logoBuffer], { type: 'image/jpeg' }), 'logo.jpg');
+      let tgResp;
+      let data;
+      try {
+        tgResp = await fetch(`${TELEGRAM_API_BASE}/bot${BOT_TOKEN}/setMyProfilePhoto`, {
+          method: 'POST',
+          body: form,
+          ...(typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? { signal: AbortSignal.timeout(30000) } : {}),
+        });
+        data = await tgResp.json().catch(() => ({ ok: false, description: 'bad telegram response' }));
+      } catch (e) {
+        return send(res, 502, { ok: false, logo_url: logoUrl, logo_bytes: logoBuffer.length,
+          description: clean(e && e.message),
+          error: 'Telegram এর সাথে যোগাযোগ করা যায়নি: ' + clean(e && e.message) });
+      }
+      if (!data || !data.ok) {
+        const description = clean((data && data.description) || 'setMyProfilePhoto ব্যর্থ হয়েছে');
+        return send(res, 502, { ok: false, logo_url: logoUrl, logo_bytes: logoBuffer.length,
+          error_code: (data && data.error_code) || tgResp.status || null,
+          description,
+          error: 'Telegram bot profile photo বসায়নি: ' + description });
+      }
+      return send(res, 200, { ok: true,
+        description: data.description ? clean(data.description) : null,
+        result: data.result === undefined ? true : data.result,
+        logo_url: logoUrl, logo_bytes: logoBuffer.length });
+    }
     if (route === '/api/admin/profiles' && method === 'GET') {
       const rows = await db.all(
         'SELECT p.*, u.username, u.telegram_id, u.banned, u.is_premium, u.is_verified FROM profiles p JOIN users u ON u.id = p.user_id ORDER BY p.updated_at DESC'

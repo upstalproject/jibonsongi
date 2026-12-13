@@ -69,13 +69,24 @@ async function starsPaymentTests() {
   const http = require('http');
   const tgCalls = [];
   let mockWebhook = { url: '', pending_update_count: 0, allowed_updates: [] };
+  let mockPhotoShouldFail = false;
   const mockTg = http.createServer((req, res) => {
-    let data = '';
-    req.on('data', (c) => { data += c; });
+    const chunks = [];
+    req.on('data', (c) => { chunks.push(c); });
     req.on('end', () => {
       const method = req.url.split('/').pop();
-      const body = data ? JSON.parse(data) : {};
-      tgCalls.push({ method, body });
+      const raw = Buffer.concat(chunks);
+      const contentType = String(req.headers['content-type'] || '');
+      const isMultipart = contentType.startsWith('multipart/form-data');
+      const body = !isMultipart && raw.length ? JSON.parse(raw.toString('utf8')) : {};
+      tgCalls.push({ method, body,
+        ...(isMultipart ? { multipart: { contentType, raw, text: raw.toString('latin1') } } : {}) });
+      if (method === 'setMyProfilePhoto' && mockPhotoShouldFail) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error_code: 400,
+          description: 'Bad Request: method setMyProfilePhoto is not supported' }));
+        return;
+      }
       let result = true;
       if (method === 'createInvoiceLink') result = 'https://t.me/$mockinvoice123';
       if (method === 'sendMessage') result = { message_id: 9000 + tgCalls.length };
@@ -89,12 +100,14 @@ async function starsPaymentTests() {
   });
   await new Promise((r) => mockTg.listen(3458, r));
   const payDb = path.join(os.tmpdir(), `jibonsongi-pay-test-${Date.now()}.db`);
+  // APP_URL points at the app itself so setup-bot-photo can fetch the real
+  // public/assets/logo.jpg from /assets/logo.jpg during the test.
   const server = spawn('node', ['server.js'], {
     cwd: __dirname,
     env: { ...process.env, PORT: '3457', DB_PATH: payDb, ADMIN_PASSWORD: 'test-admin-pass',
       AUTOMATION_ENABLED: '0', BOT_TOKEN: 'test-bot-token', STARS_ENABLED: '1',
       TELEGRAM_API_BASE: 'http://localhost:3458', WEBHOOK_SECRET: 'test-webhook-secret',
-      APP_URL: 'https://jibonsongi.example.com', GROUP_CHAT_ID: '-100999888',
+      APP_URL: 'http://localhost:3457', GROUP_CHAT_ID: '-100999888',
       GROUP_INVITE_URL: 'https://t.me/+25Z3ZHDghc03YWRl', BOT_USERNAME: 'JibonSongiBot',
       GROUP_REPLY_MIN_INTERVAL_MS: '60',
       TURSO_DATABASE_URL: '', TURSO_AUTH_TOKEN: '', NODE_ENV: 'test' },
@@ -199,14 +212,14 @@ async function starsPaymentTests() {
     r = await pcall('POST', '/api/admin/setup-bot', {}, null, adminH);
     check('setup-bot ok with bot username and webhook info', r.status === 200 && r.data.ok === true
       && r.data.bot_username === 'JibonSongiBot'
-      && r.data.webhook_url === 'https://jibonsongi.example.com/webhook'
+      && r.data.webhook_url === 'http://localhost:3457/webhook'
       && r.data.pending_update_count === 3
       && r.data.menu_button === true && r.data.menu_button_result === true, JSON.stringify(r.data));
     check('setup-bot response leaks no token or secret',
       !JSON.stringify(r.data).includes('test-bot-token') && !JSON.stringify(r.data).includes('test-webhook-secret'));
     const setHook = tgCalls.find((c) => c.method === 'setWebhook');
     check('setWebhook payload url, secret, allowed updates', !!setHook
-      && setHook.body.url === 'https://jibonsongi.example.com/webhook'
+      && setHook.body.url === 'http://localhost:3457/webhook'
       && setHook.body.secret_token === 'test-webhook-secret'
       && JSON.stringify(setHook.body.allowed_updates) === JSON.stringify(['message', 'pre_checkout_query', 'chat_member', 'my_chat_member']),
       JSON.stringify(setHook && setHook.body));
@@ -214,10 +227,38 @@ async function starsPaymentTests() {
     check('setChatMenuButton web_app payload', !!menuCall
       && menuCall.body.menu_button.type === 'web_app'
       && menuCall.body.menu_button.text === 'জীবনসঙ্গী খুলুন'
-      && menuCall.body.menu_button.web_app.url === 'https://jibonsongi.example.com',
+      && menuCall.body.menu_button.web_app.url === 'http://localhost:3457',
       JSON.stringify(menuCall && menuCall.body));
     check('setup-bot verified via getMe and getWebhookInfo',
       tgCalls.some((c) => c.method === 'getMe') && tgCalls.some((c) => c.method === 'getWebhookInfo'));
+
+    // Admin setup-bot-photo: logo fetched from APP_URL, sent multipart
+    r = await pcall('POST', '/api/admin/setup-bot-photo', {}, null, { 'x-admin-password': 'wrong' });
+    check('setup-bot-photo rejects wrong admin password', r.status === 401);
+    r = await pcall('POST', '/api/admin/setup-bot-photo', {}, null, adminH);
+    check('setup-bot-photo ok with logo info', r.status === 200 && r.data.ok === true
+      && r.data.logo_url === 'http://localhost:3457/assets/logo.jpg'
+      && r.data.logo_bytes > 1000 && 'description' in r.data, JSON.stringify(r.data));
+    check('setup-bot-photo response leaks no token',
+      !JSON.stringify(r.data).includes('test-bot-token'));
+    const photoCall = tgCalls.find((c) => c.method === 'setMyProfilePhoto');
+    check('setMyProfilePhoto multipart photo field and logo file part', !!photoCall
+      && !!photoCall.multipart
+      && photoCall.multipart.contentType.startsWith('multipart/form-data; boundary=')
+      && photoCall.multipart.text.includes('name="photo"')
+      && photoCall.multipart.text.includes(JSON.stringify({ type: 'static', photo: 'attach://logo' }))
+      && photoCall.multipart.text.includes('name="logo"; filename="logo.jpg"')
+      && photoCall.multipart.text.includes('Content-Type: image/jpeg')
+      && photoCall.multipart.raw.includes(Buffer.from([0xff, 0xd8, 0xff])),
+      photoCall && photoCall.multipart && photoCall.multipart.contentType);
+    mockPhotoShouldFail = true;
+    r = await pcall('POST', '/api/admin/setup-bot-photo', {}, null, adminH);
+    mockPhotoShouldFail = false;
+    check('setup-bot-photo surfaces telegram unsupported error clearly', r.status === 502
+      && r.data.ok === false && r.data.error_code === 400
+      && String(r.data.description).includes('setMyProfilePhoto is not supported')
+      && String(r.data.error).includes('setMyProfilePhoto is not supported')
+      && !JSON.stringify(r.data).includes('test-bot-token'), JSON.stringify(r.data));
 
     // Admin payments view + totals
     r = await pcall('GET', '/api/admin/payments', null, null, adminH);
@@ -500,7 +541,7 @@ async function starsPaymentTests() {
       welcomeRows[0].length === 1
       && welcomeRows[0][0].text.includes('ফ্রি প্রোফাইল তৈরি করুন')
       && welcomeRows[0][0].web_app
-      && welcomeRows[0][0].web_app.url === 'https://jibonsongi.example.com/?src=group_onboard',
+      && welcomeRows[0][0].web_app.url === 'http://localhost:3457/?src=group_onboard',
       JSON.stringify(welcomeRows));
     check('welcome second row has private bot chat and invite buttons',
       welcomeRows[1].some((b) => b.url === 'https://t.me/JibonSongiBot?start=group_onboard')
@@ -676,7 +717,7 @@ async function starsPaymentTests() {
       JSON.stringify(r.data.result.onboarding_reminder));
     check('reminder has onboarding button and tags nobody else',
       reminder.body.reply_markup.inline_keyboard[0][0].web_app.url
-        === 'https://jibonsongi.example.com/?src=group_onboard'
+        === 'http://localhost:3457/?src=group_onboard'
       && !reminder.body.text.includes('@rahim_group')
       && !reminder.body.text.includes('@left_old')
       && !reminder.body.text.includes('@pending_new'));
@@ -984,6 +1025,10 @@ async function netlifyFunctionTests() {
     check('daily notify hook dry run', r.data.dry_run === true);
     r = await call('POST', '/api/admin/setup-bot', {}, null, { 'x-admin-password': 'test-admin-pass' });
     check('setup-bot without BOT_TOKEN returns 400 Bangla error', r.status === 400
+      && typeof r.data.error === 'string' && r.data.error.includes('BOT_TOKEN set করা নেই'), JSON.stringify(r.data));
+    r = await call('POST', '/api/admin/setup-bot-photo', {}, null, { 'x-admin-password': 'test-admin-pass' });
+    check('setup-bot-photo without BOT_TOKEN returns 400 Bangla error', r.status === 400
+      && r.data.ok === false
       && typeof r.data.error === 'string' && r.data.error.includes('BOT_TOKEN set করা নেই'), JSON.stringify(r.data));
     r = await call('POST', '/api/admin/ban', { user_id: inviterId }, null, { 'x-admin-password': 'test-admin-pass' });
     check('admin ban works', r.data.banned === true);

@@ -39,10 +39,12 @@ const WEBHOOK_SECRET = process.env.WEBHOOK_SECRET || '';
 // services (cron-job.org) can send the same header or x-cron-secret.
 // Falls back to WEBHOOK_SECRET so one secret can cover both.
 const CRON_SECRET = process.env.CRON_SECRET || WEBHOOK_SECRET;
-// Serverless hosts (Vercel) have no long-running process, so setInterval
-// automation never fires there. Detect them to switch automation to
-// opportunistic (on-request) + cron-endpoint mode.
-const IS_SERVERLESS = !!(process.env.VERCEL || process.env.SERVERLESS === '1');
+// Serverless hosts (Vercel, Netlify Functions) have no long-running
+// process, so setInterval automation never fires there. Detect them to
+// switch automation to opportunistic (on-request) + cron-endpoint mode.
+// The Netlify adapter also sets SERVERLESS=1 before requiring this file.
+const IS_SERVERLESS = !!(process.env.VERCEL || process.env.NETLIFY
+  || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.SERVERLESS === '1');
 // Telegram group: main organic marketing channel. GROUP_CHAT_ID can stay
 // empty at first; the bot detects and stores it from the first group
 // message and the admin panel shows it for copying into env.
@@ -1295,8 +1297,20 @@ async function handleWebhook(req, res) {
 
 // ---------- Static files ----------
 const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.svg': 'image/svg+xml' };
+// public/ location differs by host: next to server.js locally/Docker/
+// Render/Vercel, but inside the function bundle on Netlify (included_files
+// are placed relative to the project root under the working directory,
+// while the bundled code may live elsewhere). Pick the first candidate
+// that actually contains index.html.
+const PUBLIC_DIR = [
+  path.join(__dirname, 'public'),
+  path.join(process.cwd(), 'public'),
+  path.join(__dirname, '..', 'public'),
+  path.join(__dirname, '..', '..', 'public'),
+].find((dir) => { try { return fs.existsSync(path.join(dir, 'index.html')); } catch { return false; } })
+  || path.join(__dirname, 'public');
 function serveStatic(req, res, url) {
-  const publicDir = path.join(__dirname, 'public');
+  const publicDir = PUBLIC_DIR;
   let filePath;
   if (url.pathname === '/') filePath = path.join(publicDir, 'index.html');
   else {
@@ -1332,16 +1346,23 @@ function cronAuthorized(req) {
   if (req.headers['x-cron-secret'] === CRON_SECRET) return true;
   return false;
 }
+// Shared by the HTTP cron endpoints and the Netlify scheduled function
+// (netlify/functions/daily.js), which has no HTTP request to authorize.
+async function runCronJobs(mode) {
+  const results = await automation.runDueJobs();
+  if (mode === 'daily' && !results.some((r) => r.job === 'group_marketing')) {
+    // The daily cron is timed for a group-marketing slot (see vercel.json
+    // and netlify.toml); run that check even if the hourly interval has
+    // not elapsed. Slot and once-per-day guards inside group.js prevent
+    // duplicate posts.
+    results.push(await automation.runJob('group_marketing'));
+  }
+  return results;
+}
 async function handleCron(req, res, url) {
   if (!cronAuthorized(req)) return send(res, 401, { error: 'unauthorized' });
   const daily = url.pathname === '/api/cron/daily';
-  const results = await automation.runDueJobs();
-  if (daily && !results.some((r) => r.job === 'group_marketing')) {
-    // The daily cron is timed for a group-marketing slot (see vercel.json);
-    // run that check even if the hourly interval has not elapsed. Slot and
-    // once-per-day guards inside group.js prevent duplicate posts.
-    results.push(await automation.runJob('group_marketing'));
-  }
+  const results = await runCronJobs(daily ? 'daily' : 'hourly');
   return send(res, 200, {
     ok: true,
     mode: daily ? 'daily' : 'hourly',
@@ -1377,7 +1398,8 @@ function maybeTriggerAutomation() {
 }
 
 // Single request handler shared by the long-running server (local, Docker,
-// Render) and the serverless entry (api/index.js on Vercel).
+// Render) and the serverless entries (api/index.js on Vercel,
+// netlify/functions/api.js via netlify/lib/adapter.js).
 async function handleRequest(req, res) {
   const url = new URL(req.url, 'http://localhost');
   try {
@@ -1409,4 +1431,4 @@ if (require.main === module) {
     console.log('Admin automation: scheduler চালু (moderation/verification/cleanup প্রতি ঘণ্টা, বাকি প্রতিদিন)');
   })).catch((err) => { console.error('Database init ব্যর্থ:', err.message); process.exit(1); });
 }
-module.exports = { server, db, initDb, automation, group, handleRequest, handler: handleRequest, maybeTriggerAutomation };
+module.exports = { server, db, initDb, automation, group, handleRequest, handler: handleRequest, maybeTriggerAutomation, runCronJobs };

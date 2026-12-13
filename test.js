@@ -690,6 +690,25 @@ async function starsPaymentTests() {
   }
 }
 
+// ---------- Netlify Functions simulation (child process) ----------
+async function netlifyFunctionTests() {
+  const netlifyDb = path.join(os.tmpdir(), `jibonsongi-netlify-test-${Date.now()}.db`);
+  const child = spawn('node', ['test-netlify.js'], {
+    cwd: __dirname,
+    env: { ...process.env, DB_PATH: netlifyDb, ADMIN_PASSWORD: 'test-admin-pass',
+      CRON_SECRET: 'test-cron-secret', AUTOMATION_ENABLED: '0', BOT_TOKEN: '',
+      STARS_ENABLED: '', TURSO_DATABASE_URL: '', TURSO_AUTH_TOKEN: '', NODE_ENV: 'test' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let out = '';
+  child.stdout.on('data', (d) => { out += d; process.stdout.write(d); });
+  child.stderr.on('data', (d) => { out += d; process.stderr.write(d); });
+  const code = await new Promise((resolve) => child.on('close', resolve));
+  try { fs.unlinkSync(netlifyDb); } catch {}
+  // The child prints its own PASS/FAIL lines; count it as one suite here.
+  check('netlify function simulation suite', code === 0, 'exit ' + code);
+}
+
 (async () => {
   await tursoAdapterUnitTests();
   const server = spawn('node', ['server.js'], {
@@ -943,6 +962,7 @@ async function starsPaymentTests() {
     try { fs.unlinkSync(tmpDb); } catch {}
   }
   await starsPaymentTests();
+  await netlifyFunctionTests();
   console.log(`\nResult: ${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
 })();

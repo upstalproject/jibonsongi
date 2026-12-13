@@ -268,6 +268,101 @@ Cron endpoints reject requests without the secret with `401`.
 - The Mini App URL is the free `*.vercel.app` domain; no custom domain
   is required.
 
+## Deploy free: Netlify (Functions) + Turso
+
+Use this if Render/Hugging Face ask for a payment card and Vercel asks
+for phone verification. Netlify's free plan needs neither for this app.
+Static files in `public/` are published to Netlify's CDN; `netlify.toml`
+rewrites everything else (`/api/*`, `/webhook`, `/health`, cron
+endpoints) to one Netlify Function (`netlify/functions/api.js`, which
+reuses the same request handler as `server.js` through
+`netlify/lib/adapter.js`). Data lives in Turso over HTTP, so the
+read-only function filesystem does not matter and `node:sqlite` is never
+loaded in production: with `NODE_ENV=production` the app refuses to
+start without the Turso variables instead of losing data on local disk.
+Local, Docker, Render and Vercel modes keep working exactly as before.
+
+### Steps
+
+1. Push this project to GitHub (repo `upstalproject/jibonsongi`),
+   including `netlify.toml` and the `netlify/` folder.
+2. Go to netlify.com, sign up with GitHub (free plan, no card), then
+   Add new site, Import an existing project, and pick the
+   `jibonsongi` repo.
+3. Build settings come from `netlify.toml` (publish `public`, functions
+   `netlify/functions`, no build command, Node 22). Leave them as read.
+4. Before or right after the first deploy, add the environment
+   variables below: Site configuration, Environment variables. Give
+   them the **Functions** scope (values in `netlify.toml` do not reach
+   functions). Then trigger a deploy (Deploys, Trigger deploy) so the
+   functions pick them up.
+5. Open `https://your-site.netlify.app/health`. It should answer
+   `{"ok":true,"app":"jibonsongi","database":"turso","serverless":true}`.
+6. Set `APP_URL` to your Netlify URL (no trailing slash) and redeploy.
+   Then set the BotFather Menu Button URL and the webhook to the same
+   URL, as in Step 4 above. Add `BOT_TOKEN` when the rotated token is
+   ready; until then the app runs in browser demo mode.
+
+### Environment variables for Netlify
+
+Same list as Vercel; paste values only into Netlify, never commit them.
+
+| Variable | Value |
+|---|---|
+| `TURSO_DATABASE_URL` | from Turso, `libsql://...` (required in production) |
+| `TURSO_AUTH_TOKEN` | from Turso (required in production) |
+| `ADMIN_PASSWORD` | a long random password |
+| `WEBHOOK_SECRET` | long random secret, same as Telegram `secret_token` |
+| `CRON_SECRET` | long random secret for the cron endpoints |
+| `STARS_ENABLED` | `0` until a real Stars test purchase passes |
+| `BOT_USERNAME` | `JibonSongiBot` |
+| `GROUP_INVITE_URL` | `https://t.me/+25Z3ZHDghc03YWRl` |
+| `NODE_ENV` | `production` |
+| `APP_URL` | set after first deploy, your Netlify URL |
+| `BOT_TOKEN` | add later, after token rotation in BotFather |
+
+### Automation on Netlify
+
+Functions have no long-running process, so the interval scheduler
+cannot run. Three triggers replace it, all idempotent through the
+existing DB lock and per-job last-run timestamps:
+
+1. **Netlify Scheduled Function (daily):** `netlify/functions/daily.js`
+   is scheduled in `netlify.toml` at `0 14 * * *` UTC, which is 20:00
+   Asia/Dhaka, the evening group post slot. It runs every due job
+   (daily report, quality, engagement, plus the group marketing
+   check). Scheduled functions only run on published deploys, cannot
+   be invoked through a public URL, and have a 30-second limit; the
+   platform invocation (JSON body with `next_run`) is the only case
+   where the cron secret check is bypassed. You can also press
+   **Run now** for the `daily` function in the Netlify UI Functions
+   page to test it.
+2. **External hourly cron (free):** create a free job at cron-job.org
+   hitting `https://your-site.netlify.app/api/cron/hourly` every hour
+   with header `Authorization: Bearer <CRON_SECRET>` (or
+   `x-cron-secret: <CRON_SECRET>`). This covers the hourly jobs
+   (moderation, verification re-checks, cleanup, group slots including
+   the 09:00 Dhaka morning highlight).
+3. **Opportunistic:** on normal app requests, if the hourly jobs are
+   overdue, the function kicks them off in the background without
+   blocking the response. This is a bonus only; the platform may freeze
+   the function after responding, so keep the cron triggers as the
+   reliable path.
+
+The HTTP cron endpoints (`/api/cron/daily`, `/api/cron/hourly`) reject
+requests without the secret with `401`.
+
+### Free plan limits, honestly
+
+- Monthly bandwidth, build minutes and function invocation limits on
+  the free plan, and a 30-second cap on the scheduled function. Enough
+  to launch and test with real users; move to a paid plan or a small
+  server when traffic grows.
+- Cold starts: the first request after idle can take a few seconds.
+- The Mini App URL is the free `*.netlify.app` domain; no custom domain
+  is required. You can rename the site in Site configuration to get a
+  nicer subdomain if `jibonsongi` is available.
+
 ## বাংলা ধাপ (সহজ করে)
 
 1. turso.tech এ যান, Google বা GitHub দিয়ে account খুলুন। কার্ড লাগবে না।
@@ -562,6 +657,10 @@ welcome সংখ্যা, spam মোছা আর mute এর হিসাব
 - `server.js` backend, API, webhook, static serving
 - `db.js` database adapter: Turso HTTP API in production, local SQLite in dev
 - `render.yaml` Render Blueprint for one-click free deploy
+- `api/index.js` + `vercel.json` Vercel serverless entry and config
+- `netlify.toml` + `netlify/functions/api.js` (whole app) +
+  `netlify/functions/daily.js` (scheduled daily automation) +
+  `netlify/lib/adapter.js` (Netlify event to Node handler conversion)
 - `automation.js` admin automation engine (moderation, verification, quality, report, engagement, cleanup, group marketing)
 - `group.js` Telegram group automation: join tracking, onboarding welcome/reminder funnel, commands, anti-spam, daily marketing posts
 - `public/index.html` the whole Mini App frontend

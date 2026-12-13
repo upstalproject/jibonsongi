@@ -312,6 +312,10 @@ let token = localStorage.getItem('js_token') || '';
 let me = null, browseQueue = [], chatWith = null, chatTimer = null, authMode = 'login';
 const anonId = localStorage.getItem('js_anon') || (() => { const v = Math.random().toString(36).slice(2); localStorage.setItem('js_anon', v); return v; })();
 const refFromUrl = new URLSearchParams(location.search).get('ref') || '';
+const srcFromUrl = new URLSearchParams(location.search).get('src')
+  || (tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param) || '';
+if (srcFromUrl) localStorage.setItem('js_src', srcFromUrl);
+const sourceFromUrl = srcFromUrl || localStorage.getItem('js_src') || '';
 let groupInviteUrl = 'https://t.me/+25Z3ZHDghc03YWRl';
 function applyGroupLinks() {
   document.querySelectorAll('.group-link').forEach((a) => {
@@ -373,7 +377,7 @@ $('auth-submit').addEventListener('click', async () => {
   $('auth-err').textContent = '';
   try {
     const data = await api('/api/auth/' + authMode, { method: 'POST',
-      body: { username: $('auth-username').value, password: $('auth-password').value, ref: refFromUrl } });
+      body: { username: $('auth-username').value, password: $('auth-password').value, ref: refFromUrl, src: sourceFromUrl } });
     token = data.token; localStorage.setItem('js_token', token);
     await afterLogin();
   } catch (e) { $('auth-err').textContent = e.message; }
@@ -812,7 +816,7 @@ async function loadPremium() {
 (async () => {
   if (tg && tg.initData) {
     try {
-      const d = await api('/api/auth/telegram', { method: 'POST', body: { initData: tg.initData } });
+      const d = await api('/api/auth/telegram', { method: 'POST', body: { initData: tg.initData, src: sourceFromUrl } });
       token = d.token; localStorage.setItem('js_token', token);
       await afterLogin();
       return;

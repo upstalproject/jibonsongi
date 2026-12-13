@@ -151,6 +151,18 @@ function loadGroup(d){
      <p><strong>Welcome: আজ ${g.welcome_today} জন, মোট ${g.welcome_total} জন</strong> ·
         Post আজ: ${g.posts_today}টা · Spam মুছেছে: আজ ${g.spam_deleted_today}টা, মোট ${g.spam_deleted_total}টা ·
         Mute মোট: ${g.muted_total} জন · Highlight অনুমতি দিয়েছেন: ${g.highlight_opt_ins} জন</p>
+     <h3>Group থেকে app onboarding</h3>
+     <table><tr><th>Group join</th><th>Profile সম্পূর্ণ</th><th>Conversion</th><th>বাকি</th><th>আজ join</th><th>আজ onboard</th></tr>
+       <tr><td>${g.funnel?g.funnel.joins:0} জন</td><td>${g.funnel?g.funnel.onboarded:0} জন</td>
+       <td>${g.funnel?g.funnel.conversion_rate:0}%</td><td>${g.funnel?g.funnel.pending:0} জন</td>
+       <td>${g.funnel?g.funnel.joins_today:0} জন</td><td>${g.funnel?g.funnel.onboarded_today:0} জন</td></tr></table>
+     <p class="muted">Source অনুযায়ী user/profile: group ${g.sources?g.sources.group.users:0}/${g.sources?g.sources.group.profiles:0} ·
+       referral ${g.sources?g.sources.referral.users:0}/${g.sources?g.sources.referral.profiles:0} ·
+       direct ${g.sources?g.sources.direct.users:0}/${g.sources?g.sources.direct.profiles:0}</p>
+     ${g.pending_list && g.pending_list.length
+       ? '<p><strong>Profile বাকি আছেন:</strong> ' + g.pending_list.map(p =>
+           `${esc(p.first_name||'সদস্য')}${p.username?' (@'+esc(p.username)+')':''}`).join(', ') + '</p>'
+       : '<p class="muted">Profile বাকি কেউ নেই।</p>'}
      <div class="row"><button class="ghost" onclick="runJob('group_marketing')">গ্রুপে এখনই marketing post দিন</button></div>` +
     (g.posts && g.posts.length
       ? '<table><tr><th>সময়</th><th>ধরন</th><th>Post</th><th>অবস্থা</th></tr>' +

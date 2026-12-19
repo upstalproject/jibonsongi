@@ -221,7 +221,7 @@ async function starsPaymentTests() {
     check('setWebhook payload url, secret, allowed updates', !!setHook
       && setHook.body.url === 'http://localhost:3457/webhook'
       && setHook.body.secret_token === 'test-webhook-secret'
-      && JSON.stringify(setHook.body.allowed_updates) === JSON.stringify(['message', 'pre_checkout_query', 'chat_member', 'my_chat_member']),
+      && JSON.stringify(setHook.body.allowed_updates) === JSON.stringify(['message', 'callback_query', 'pre_checkout_query', 'chat_member', 'my_chat_member']),
       JSON.stringify(setHook && setHook.body));
     const menuCall = tgCalls.find((c) => c.method === 'setChatMenuButton');
     check('setChatMenuButton web_app payload', !!menuCall
@@ -231,6 +231,114 @@ async function starsPaymentTests() {
       JSON.stringify(menuCall && menuCall.body));
     check('setup-bot verified via getMe and getWebhookInfo',
       tgCalls.some((c) => c.method === 'getMe') && tgCalls.some((c) => c.method === 'getWebhookInfo'));
+    const commandsCall = tgCalls.find((c) => c.method === 'setMyCommands');
+    check('setup-bot registers start/help/faq commands', !!commandsCall
+      && JSON.stringify(commandsCall.body.commands.map((c) => c.command)) === JSON.stringify(['start', 'help', 'faq']));
+
+    // ---------- Private chat FAQ automation ----------
+    console.log('Private chat FAQ test (mock Telegram API)');
+    const privMsg = (text, over = {}) => ({ message: { message_id: over.message_id || 1,
+      from: over.from || { id: 888001, first_name: 'করিম', is_bot: false },
+      chat: { id: 888001, type: 'private' }, ...(text != null ? { text } : {}), ...over.fields } });
+    const lastSentTo = (chatId) => tgCalls.filter((c) => c.method === 'sendMessage'
+      && String(c.body.chat_id) === String(chatId)).pop();
+    const kbButtons = (call) => ((call && call.body.reply_markup
+      && call.body.reply_markup.inline_keyboard) || []).flat();
+
+    // Unknown private message: welcome + app button + FAQ buttons
+    r = await hook(privMsg('আসসালামু আলাইকুম, কেমন আছেন?'));
+    let sent = lastSentTo(888001);
+    check('private unknown message gets welcome', r.status === 200 && !!sent
+      && sent.body.text.includes('স্বাগতম'), sent && sent.body.text);
+    check('welcome has app web_app button', kbButtons(sent).some((b) => b.web_app
+      && b.web_app.url === 'http://localhost:3457'));
+    check('welcome has FAQ callback buttons', ['faq:join', 'faq:search', 'faq:profile', 'faq:bio']
+      .every((d) => kbButtons(sent).some((b) => b.callback_data === d)),
+      JSON.stringify(kbButtons(sent)));
+
+    // Keyword FAQ in Bangla script and Banglish
+    const faqCases = [
+      ['কীভাবে join করব?', 'join করা সহজ'],
+      ['kivabe join korbo', 'join করা সহজ'],
+      ['পাত্রী খুঁজব কীভাবে', 'পাত্র পাত্রী খোঁজা'],
+      ['patri khujbo kivabe', 'পাত্র পাত্রী খোঁজা'],
+      ['profile banabo kivabe', 'ভালো profile'],
+      ['প্রোফাইল তৈরি করতে চাই', 'ভালো profile'],
+      ['bio kivabe likhbo', 'উদাহরণ'],
+      ['বায়ো লিখতে পারছি না', 'উদাহরণ'],
+      ['ছবি কেমন দেব', 'ছবি পরিষ্কার'],
+      ['profile edit korbo', 'বদলাতে পারবেন'],
+      ['আমার ফোন নম্বর কি দেখা যাবে', 'ফোন নম্বর এখানে দেখানো হয় না'],
+      ['keu taka chaiche, report korbo kivabe', 'report করুন'],
+      ['probashi hole join kora jabe?', 'প্রবাসী হলেও'],
+      ['match hole chat kivabe korbo', 'match হয়'],
+    ];
+    for (const [q, expect] of faqCases) {
+      await hook(privMsg(q));
+      sent = lastSentTo(888001);
+      check(`FAQ answer for "${q}"`, !!sent && sent.body.text.includes(expect)
+        && kbButtons(sent).some((b) => b.web_app && b.web_app.url === 'http://localhost:3457'),
+        sent && sent.body.text.slice(0, 80));
+    }
+
+    // Stars/payment question: neutral line only, no payment info at all
+    for (const q of ['stars koto lagbe?', 'premium price koto', 'পেমেন্ট কীভাবে করব']) {
+      await hook(privMsg(q));
+      sent = lastSentTo(888001);
+      check(`payment question "${q}" gets no payment info`, !!sent
+        && !/stars|premium|payment|price|250|75|স্টার|প্রিমিয়াম|পেমেন্ট|দাম/i.test(sent.body.text)
+        && kbButtons(sent).some((b) => b.web_app),
+        sent && sent.body.text);
+    }
+
+    // /start, /help, /faq and non-text private message
+    await hook(privMsg('/start'));
+    sent = lastSentTo(888001);
+    check('/start still works with welcome and FAQ menu', !!sent
+      && sent.body.text.includes('স্বাগতম')
+      && kbButtons(sent).some((b) => b.callback_data === 'faq:join'));
+    await hook(privMsg('/help'));
+    sent = lastSentTo(888001);
+    check('/help shows FAQ menu', !!sent && kbButtons(sent).some((b) => b.callback_data === 'faq:bio'));
+    await hook(privMsg('/faq'));
+    sent = lastSentTo(888001);
+    check('/faq shows FAQ menu', !!sent && kbButtons(sent).some((b) => b.callback_data === 'faq:search'));
+    await hook(privMsg(null, { fields: { sticker: { file_id: 'sticker1' } } }));
+    sent = lastSentTo(888001);
+    check('private sticker gets welcome into app', !!sent && sent.body.text.includes('স্বাগতম')
+      && kbButtons(sent).some((b) => b.web_app));
+
+    // Callback tap: answerCallbackQuery + topic answer with app button
+    r = await hook({ callback_query: { id: 'cb1', from: { id: 888001, is_bot: false },
+      message: { message_id: 5, chat: { id: 888001, type: 'private' } }, data: 'faq:bio' } });
+    sent = lastSentTo(888001);
+    const cbAnswer = tgCalls.filter((c) => c.method === 'answerCallbackQuery').pop();
+    check('callback faq:bio answered and sends bio help', r.status === 200
+      && !!cbAnswer && cbAnswer.body.callback_query_id === 'cb1'
+      && !!sent && sent.body.text.includes('উদাহরণ')
+      && kbButtons(sent).some((b) => b.web_app)
+      && kbButtons(sent).some((b) => b.callback_data === 'faq:menu'));
+    await hook({ callback_query: { id: 'cb2', from: { id: 888001, is_bot: false },
+      message: { message_id: 6, chat: { id: 888001, type: 'private' } }, data: 'faq:menu' } });
+    sent = lastSentTo(888001);
+    check('callback faq:menu sends welcome menu', !!sent && sent.body.text.includes('স্বাগতম'));
+
+    // Bot sender in private chat: no reply
+    const sentBeforeBot = tgCalls.filter((c) => c.method === 'sendMessage').length;
+    await hook(privMsg('hello', { from: { id: 999001, is_bot: true } }));
+    check('private message from a bot gets no reply',
+      tgCalls.filter((c) => c.method === 'sendMessage').length === sentBeforeBot);
+
+    // Group message with FAQ words: group path only, no private FAQ reply
+    const sentBeforeGroup = tgCalls.filter((c) => c.method === 'sendMessage').length;
+    await hook({ message: { message_id: 700, from: { id: 888002, first_name: 'রহিম', is_bot: false },
+      chat: { id: -100999888, type: 'supergroup', title: 'জীবনসঙ্গী গ্রুপ' },
+      text: 'bio kivabe likhbo, profile banabo kivabe' } });
+    const groupSends = tgCalls.filter((c) => c.method === 'sendMessage').slice(sentBeforeGroup);
+    check('group FAQ words get no private FAQ reply',
+      !groupSends.some((c) => String(c.body.chat_id) === '888002')
+      && !groupSends.some((c) => c.body.text.includes('উদাহরণ')),
+      JSON.stringify(groupSends.map((c) => c.body.chat_id)));
 
     // Admin setup-bot-photo: logo fetched from APP_URL, sent multipart
     r = await pcall('POST', '/api/admin/setup-bot-photo', {}, null, { 'x-admin-password': 'wrong' });

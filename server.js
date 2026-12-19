@@ -13,6 +13,7 @@ const crypto = require('crypto');
 const { createDb } = require('./db');
 const { createAutomation } = require('./automation');
 const { createGroupEngine, DEFAULT_GROUP_INVITE_URL } = require('./group');
+const { createPrivateFaq } = require('./private-faq');
 
 // ---------- Config (all from environment, nothing hardcoded) ----------
 // Hosting providers set PORT (Render, Hugging Face Spaces). Default 7860
@@ -319,6 +320,11 @@ async function sendTelegram(chatId, text, opts = {}) {
 }
 const group = createGroupEngine({ db, telegramApi, appUrl: APP_URL, inviteUrl: GROUP_INVITE_URL,
   groupChatId: GROUP_CHAT_ID, botUsername: BOT_USERNAME });
+// Private-chat message automation: any private message gets a Bangla
+// reply into the app plus FAQ buttons (join, search, profile, bio).
+// Group chats stay with group.js above; see private-faq.js.
+const privateFaq = createPrivateFaq({ telegramApi, appUrl: APP_URL,
+  appUrlWithSource: (source) => group.appUrlWithSource(source) });
 
 // First-touch source attribution: group, referral, or direct. An explicit
 // group onboarding link or a tracked group join wins for the group funnel;
@@ -585,7 +591,7 @@ async function handleApi(req, res, url) {
       const appUrl = APP_URL.replace(/\/+$/, '');
       if (!appUrl) return send(res, 400, { error: 'APP_URL set করা নেই। আগে hosting এর environment variable এ APP_URL বসিয়ে আবার deploy করুন।' });
       const webhookUrl = appUrl + '/webhook';
-      const allowedUpdates = ['message', 'pre_checkout_query', 'chat_member', 'my_chat_member'];
+      const allowedUpdates = ['message', 'callback_query', 'pre_checkout_query', 'chat_member', 'my_chat_member'];
       const setWebhook = await telegramApi('setWebhook', {
         url: webhookUrl,
         ...(WEBHOOK_SECRET ? { secret_token: WEBHOOK_SECRET } : {}),
@@ -593,6 +599,15 @@ async function handleApi(req, res, url) {
       });
       const menuButton = await telegramApi('setChatMenuButton', {
         menu_button: { type: 'web_app', text: 'জীবনসঙ্গী খুলুন', web_app: { url: appUrl } },
+      });
+      // Private-chat FAQ commands. Best effort: a failure here must not
+      // fail the whole bot setup, the commands still work when typed.
+      const myCommands = await telegramApi('setMyCommands', {
+        commands: [
+          { command: 'start', description: 'জীবনসঙ্গী app খুলুন' },
+          { command: 'help', description: 'সাহায্য ও সাধারণ প্রশ্ন' },
+          { command: 'faq', description: 'সাধারণ প্রশ্নের উত্তর' },
+        ],
       });
       const meBot = await telegramApi('getMe', {});
       const webhookInfo = await telegramApi('getWebhookInfo', {});
@@ -607,6 +622,7 @@ async function handleApi(req, res, url) {
         allowed_updates: info.allowed_updates || allowedUpdates,
         set_webhook: setWebhook.ok ? true : { ok: false, description: setWebhook.description || 'setWebhook ব্যর্থ হয়েছে' },
         menu_button: menuButton.ok ? menuButton.result : { ok: false, description: menuButton.description || 'setChatMenuButton ব্যর্থ হয়েছে' },
+        my_commands: myCommands.ok ? true : { ok: false, description: myCommands.description || 'setMyCommands ব্যর্থ হয়েছে' },
         menu_button_result: menuButton.ok ? menuButton.result : null,
         ...(ok ? {} : { error: 'Bot setup পুরোপুরি হয়নি। উপরের বিবরণ দেখুন।' }),
       });
@@ -1370,19 +1386,17 @@ async function handleWebhook(req, res) {
       await handleSuccessfulPayment(msg);
       return send(res, 200, { ok: true });
     }
+    // FAQ button taps in private chat (faq:* callback data only).
+    if (update.callback_query) {
+      await privateFaq.handleUpdate(update);
+      return send(res, 200, { ok: true });
+    }
     // Telegram group: welcome, commands, anti-spam moderation.
     const groupResult = await group.handleUpdate(update);
     if (groupResult) return send(res, 200, { ok: true });
-    if (msg && typeof msg.text === 'string' && msg.text.startsWith('/start')) {
-      const fromGroup = msg.text.includes('group_onboard');
-      await sendTelegram(msg.chat.id,
-        fromGroup
-          ? 'আসসালামু আলাইকুম। জীবনসঙ্গী গ্রুপ থেকে আসার জন্য ধন্যবাদ।\nনিচের button চাপলেই প্রায় ২ মিনিটে ফ্রি profile তৈরি হবে। ফোন নম্বর গোপন থাকবে।'
-          : 'আসসালামু আলাইকুম। জীবনসঙ্গীতে স্বাগতম।\nবাংলাদেশি আর প্রবাসী পাত্র পাত্রীর জন্য বিয়ের matchmaking।\nনিচের button চেপে শুরু করুন।',
-        fromGroup
-          ? { appUrl: group.appUrlWithSource('group_onboard'), buttonText: '🌸 ফ্রি প্রোফাইল তৈরি করুন' }
-          : {});
-    }
+    // Private chat: any message gets a reply into the app with FAQ help
+    // (join, search, profile, bio). /start and /help live there too.
+    if (msg) await privateFaq.handleUpdate(update);
   } catch (err) {
     // Answer 200 anyway so Telegram does not retry forever; the payment row
     // and logs keep enough state for the owner to reconcile.
